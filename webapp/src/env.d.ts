@@ -2,6 +2,7 @@
 
 // vite.config.ts의 define으로 빌드할 때 들어가는 값
 declare const __SYMBOL_NAMES__: Record<string, string>;
+declare const __DEFAULT_UNIVERSE__: { market: string; symbol: string; name: string; exchange: string | null }[];
 declare const __APP_VERSION__: string;
 declare const __BUILT_AT__: string;
 

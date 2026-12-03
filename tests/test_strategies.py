@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 
 from tests.helpers import bars_from_closes
+from trading.core.clock import KST
 from trading.core.models import Market, Position, Side
 from trading.strategies import RsiRebound, TrendMA, create_strategy
 from trading.strategies.indicators import rsi
@@ -234,3 +235,27 @@ def test_trend_rejects_bad_new_params():
         TrendMA(trailing_stop=1.5)
     with pytest.raises(ValueError):
         TrendMA(market_filter=200)
+
+
+def test_exit_info_describes_when_positions_are_sold():
+    M, R, T = Market, RsiRebound, TrendMA
+    bars = bars_from_closes([100.0 + i for i in range(120)])
+    pos = Position(
+        market=M.KR,
+        symbol="005930",
+        strategy="trend_ma",
+        qty=1,
+        avg_price=Decimal(200),
+        opened_at=datetime(2026, 1, 5, tzinfo=KST),
+    )
+    info = T(trailing_stop=0.15).exit_info(M.KR, bars, pos)
+    assert info is not None
+    # 손절가(200 × 0.9 = 180)와 고점 대비(219 × 0.85 = 186.15) 중 높은 쪽
+    assert info.stop_price == Decimal("186.15")
+    assert any("데드크로스" in n for n in info.notes)
+
+    rsi_pos = pos.model_copy(update={"strategy": "rsi_rebound"})
+    rinfo = R().exit_info(M.KR, bars, rsi_pos)
+    assert rinfo is not None and rinfo.stop_price == Decimal(190)
+    assert any(n.startswith("보유 ") and "/10일" in n for n in rinfo.notes)
+    assert T().exit_info(M.KR, bars.head(10), pos) is None  # 일봉이 모자라면 없음

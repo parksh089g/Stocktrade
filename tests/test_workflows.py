@@ -11,7 +11,14 @@ from trading.core.models import Market
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 SCHEDULER = ROOT / "scheduler"
-SCHEDULED_WORKFLOWS = ["trade-kr.yml", "trade-us.yml", "stoploss-kr.yml", "stoploss-us.yml"]
+SCHEDULED_WORKFLOWS = [
+    "trade-kr.yml",
+    "trade-us.yml",
+    "stoploss-kr.yml",
+    "stoploss-us.yml",
+    "preview-kr.yml",
+    "preview-us.yml",
+]
 CRON = re.compile(r'cron: "(\d+) (\d+) \* \* (\d)-(\d)"')
 # 겨울(표준시)과 여름(서머타임) 한 주씩. 둘 다 일요일(UTC)부터 시작한다.
 WEEKS = [datetime(2026, 1, 11, tzinfo=UTC), datetime(2026, 7, 12, tzinfo=UTC)]
@@ -76,6 +83,22 @@ def test_stop_loss_check_runs_well_after_morning_and_before_close(name, market, 
 
 
 @pytest.mark.parametrize(
+    ("name", "market"), [("preview-kr.yml", Market.KR), ("preview-us.yml", Market.US)]
+)
+@pytest.mark.parametrize("week", WEEKS)
+def test_preview_runs_shortly_before_each_trade_run(name, market, week):
+    preview = sorted(run_times(read(name), week))
+    trade = sorted(cron_times(read(f"trade-{market.value.lower()}.yml"), week)[0])
+    assert len(preview) == len(trade) == 5
+    for p, t in zip(preview, trade, strict=True):
+        # 알림을 보고 일시정지를 켤 시간은 있고, 계산이 끝나기 전에 매매 실행이 시작하지는 않게
+        assert timedelta(minutes=15) <= t - p <= timedelta(minutes=30)
+    text = read(name)
+    assert "preview: true" in text and "stop_loss_only" not in text
+    assert "group: trade\n" in text
+
+
+@pytest.mark.parametrize(
     ("name", "market", "stop_loss_only"),
     [
         ("trade-kr.yml", "KR", False),
@@ -105,7 +128,8 @@ def test_engine_passes_run_options_to_both_modes():
     assert "STOP_LOSS_ARGS: ${{ inputs.stop_loss_only && '--stop-loss-only' || '' }}" in text
     # 하루 한 번은 예약 실행에만. 손으로 실행은 언제나 돈다.
     assert "ONCE_ARGS: ${{ inputs.scheduled && '--once-per-day' || '' }}" in text
-    assert text.count("$DRY_RUN_ARGS $STOP_LOSS_ARGS $ONCE_ARGS\n") == 2
+    assert "PREVIEW_ARGS: ${{ inputs.preview && '--preview' || '' }}" in text
+    assert text.count("$DRY_RUN_ARGS $STOP_LOSS_ARGS $PREVIEW_ARGS $ONCE_ARGS\n") == 2
 
 
 # ---- Cloudflare 예약(scheduler/) ----
@@ -119,7 +143,7 @@ def test_cloudflare_schedule_matches_github_schedule():
         for name in SCHEDULED_WORKFLOWS
         for cron in re.findall(r'cron: "([^"]+)"', read(name))
     }
-    assert len(github) == 6
+    assert len(github) == 8
     assert cloudflare == github
 
 

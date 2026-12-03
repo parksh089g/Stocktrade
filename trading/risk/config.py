@@ -21,6 +21,12 @@ class RiskConfig(BaseModel):
     sell_limit_buffer: Decimal = Field(default=Decimal("0.03"), ge=0, le=Decimal("0.1"))
     # 수량 계산 때 수수료 등을 위해 남겨 두는 비율
     fee_margin: Decimal = Field(default=Decimal("0.003"), ge=0, le=Decimal("0.05"))
+    # 계좌 안전장치: 시장별 총평가금액이 전 거래일 마지막 실행보다 이 비율 이상 줄었으면
+    # 일시정지를 켠다. 입출금도 평가금액을 바꾸니 큰 출금 뒤에는 켜질 수 있다(웹앱에서 끄면 된다).
+    # None이면 쓰지 않는다.
+    auto_pause_daily_loss: Decimal | None = Field(default=Decimal("0.05"), gt=0, lt=1)
+    # 같은 시장 실행이 연달아 이만큼 오류로 끝나면 일시정지를 켠다. None이면 쓰지 않는다.
+    auto_pause_error_streak: int | None = Field(default=3, ge=1)
 
     @model_validator(mode="after")
     def _check_weights(self) -> "RiskConfig":

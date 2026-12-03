@@ -16,6 +16,11 @@ from trading.core.models import Market, OrderResult, OrderStatus, Position, Side
 from trading.engine.report import FillUpdate
 from trading.storage.base import Store
 
+# 증권사 주문 내역에서 찾지 못한 주문을 이 날수(달력)가 지나면 '만료'로 닫는다.
+# 닫지 않으면 매 실행마다 같은 경고가 나와 알림이 계속 '긴급'이 된다.
+CLOSE_MISSING_AFTER_DAYS = 5
+MISSING_CLOSED = "증권사 주문 내역에서 찾지 못해 기록을 닫았습니다"
+
 
 @dataclass
 class SyncResult:
@@ -37,6 +42,17 @@ def sync_open_orders(
             current = at_broker.get(rec.broker_order_id)
             if current is None:
                 order_ref = f"{rec.order.symbol} 주문({rec.broker_order_id}, {day})"
+                if (today - day).days >= CLOSE_MISSING_AFTER_DAYS:
+                    store.save_order(
+                        rec.model_copy(
+                            update={"status": OrderStatus.EXPIRED, "message": MISSING_CLOSED}
+                        )
+                    )
+                    result.warnings.append(
+                        f"{order_ref}을 {CLOSE_MISSING_AFTER_DAYS}일 넘게 증권사에서 찾지 못해 "
+                        "기록을 닫았습니다. 체결됐는지 증권사 앱에서 확인하세요"
+                    )
+                    continue
                 result.warnings.append(f"{order_ref}을 증권사에서 찾지 못했습니다")
                 continue
             apply_order_update(market, store, rec, current, day_is_over=day < today, result=result)

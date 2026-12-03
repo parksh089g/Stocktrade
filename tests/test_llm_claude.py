@@ -118,3 +118,14 @@ def test_factory_builds_claude_only_when_configured():
     assert build_llm(settings(llm_provider="anthropic")) is None
     assert build_llm(settings(llm_provider="openai", llm_api_key="k")) is None
     assert build_screener(settings(llm_screen="shadow"), None) is None
+
+
+def test_summary_uses_cheap_model_unless_set():
+    base = {"llm_provider": "anthropic", "llm_api_key": "k", "llm_model": "claude-opus-5-5"}
+    summary = build_llm(settings(**base), summary=True)
+    assert isinstance(summary, ClaudeLLM) and summary.model == "claude-haiku-5-5"
+    # 악재 판정용은 llm_model 그대로
+    assert build_llm(settings(**base)).model == "claude-opus-5-5"
+    chosen = build_llm(settings(**base, llm_summary_model="claude-sonnet-5-5"), summary=True)
+    assert chosen.model == "claude-sonnet-5-5"
+    assert build_llm(settings(llm_provider="none"), summary=True) is None

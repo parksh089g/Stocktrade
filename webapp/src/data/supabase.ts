@@ -4,15 +4,19 @@ import type {
   Balance,
   EngineSettings,
   Benchmark,
+  ExitInfo,
+  ExitSnapshot,
   Market,
   Mode,
   Num,
   OrderRow,
   PositionRow,
   RunRow,
+  ScreenResult,
   SecretStatus,
   Snapshot,
   SwitchState,
+  UniverseRow,
 } from "../lib/types";
 import { MARKETS } from "../lib/types";
 import type { DataSource, User } from "./source";
@@ -49,6 +53,14 @@ interface SnapshotRow {
   started_at: string;
   stop_loss_only: boolean | null;
   balance: Balance;
+  prices: Record<string, Num> | null;
+}
+
+interface ScreenQueryRow {
+  id: number;
+  market: Market;
+  started_at: string;
+  screens: ScreenResult[] | null;
   prices: Record<string, Num> | null;
 }
 
@@ -198,6 +210,48 @@ export function createSupabaseSource(url: string, key: string): DataSource {
       }));
     },
 
+    async latestExits(mode) {
+      const out: Partial<Record<Market, ExitSnapshot>> = {};
+      for (const market of MARKETS) {
+        const row = one<{ market: Market; started_at: string; exits: ExitInfo[] | null }>(
+          await db
+            .from("runs")
+            .select("market,started_at,exits:report->exits")
+            .eq("mode", mode)
+            .eq("market", market)
+            .in("status", ["OK", "PAUSED"])
+            .eq("report->>stop_loss_only", "false")
+            .not("report->>exits", "is", null)
+            .order("started_at", { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+        );
+        if (row) out[market] = { market: row.market, startedAt: row.started_at, exits: row.exits ?? [] };
+      }
+      return out;
+    },
+    async screenHistory(mode) {
+      // 판정이 없는 실행(빈 목록, 2026-11-24 전 기록)은 report->>screens가 '[]'이거나 NULL이라 걸러진다
+      const found = rows<ScreenQueryRow>(
+        await db
+          .from("runs")
+          .select("id,market,started_at,screens:report->screens,prices:report->prices")
+          .eq("mode", mode)
+          .neq("report->>screens", "[]")
+          .order("started_at", { ascending: false })
+          .limit(MAX_ROWS),
+      );
+      return found
+        .filter((r) => (r.screens ?? []).length > 0)
+        .map((r) => ({
+          runId: r.id,
+          market: r.market,
+          startedAt: r.started_at,
+          screens: r.screens ?? [],
+          prices: r.prices ?? {},
+        }));
+    },
+
     async listPositions(mode) {
       return rows<PositionRow>(await db.from("positions").select("*").eq("mode", mode));
     },
@@ -216,6 +270,29 @@ export function createSupabaseSource(url: string, key: string): DataSource {
           .order("created_at", { ascending: true })
           .limit(MAX_ROWS),
       );
+    },
+
+    async listUniverse() {
+      const result = await db
+        .from("universe")
+        .select("market,symbol,name,exchange,created_at")
+        .order("market")
+        .order("created_at");
+      if (result.error && /universe/.test(result.error.message)) return null;
+      return rows<UniverseRow>(result);
+    },
+    async addUniverse(row) {
+      const { error } = await db.from("universe").insert({
+        market: row.market,
+        symbol: row.symbol,
+        name: row.name,
+        exchange: row.exchange,
+      });
+      if (error?.code === "23505") throw new DataError("이미 목록에 있는 종목입니다");
+      if (error) throw new DataError(error.message);
+    },
+    async deleteUniverse(market, symbol) {
+      rows(await db.from("universe").delete().eq("market", market).eq("symbol", symbol));
     },
 
     async savePushSubscription(keys) {

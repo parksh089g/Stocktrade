@@ -24,6 +24,7 @@ from trading.engine.factory import (
     build_screener,
     build_store,
     with_store_config,
+    with_store_universe,
 )
 from trading.engine.report import RunStatus
 from trading.engine.runner import Engine
@@ -48,6 +49,12 @@ def main(argv: list[str] | None = None) -> int:
         help="장 마감 전 손절 확인: 보유 종목을 지금 가격으로 보고 손절 매도만 낸다(매수 안 함)",
     )
     parser.add_argument(
+        "--preview",
+        action="store_true",
+        help="주문 예정 미리보기: 곧 낼 주문을 계산만 해서 알린다"
+        "(주문하지 않음, 낼 주문이 없으면 조용히 끝남)",
+    )
+    parser.add_argument(
         "--once-per-day",
         action="store_true",
         help="예약 실행용: 오늘 같은 종류의 실행이 이미 끝났으면 기록과 알림 없이 끝낸다",
@@ -62,13 +69,21 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(settings.secret_values())
     market = Market(args.market)
 
+    if args.preview and args.stop_loss_only:
+        print("--preview와 --stop-loss-only는 함께 쓸 수 없습니다.")
+        return 2
     if args.ignore_hours and settings.broker != "fake" and not args.dry_run:
         print("--ignore-hours는 fake 증권사나 시험 실행(--dry-run)에서만 쓸 수 있습니다.")
         return 2
     try:
         universe = load_universe(settings.universe_path)
+        # 증권사 설정 오류를 먼저 알린다. 웹앱 종목 목록이 다르면 그 목록으로 다시 만든다.
         broker = build_broker(settings, universe, market, seed=args.seed)
         store = build_store(settings, dry_run=args.dry_run)
+        merged = with_store_universe(universe, store, settings)
+        if merged != universe:
+            universe = merged
+            broker = build_broker(settings, universe, market, seed=args.seed)
         notifier = build_notifier(settings, store)
         llm = build_llm(settings)
         screener = build_screener(settings, llm)
@@ -91,9 +106,10 @@ def main(argv: list[str] | None = None) -> int:
         check_market_hours=not args.ignore_hours,
         dry_run=args.dry_run,
         stop_loss_only=args.stop_loss_only,
+        preview=args.preview,
         once_per_day=args.once_per_day,
         benchmarks=BENCHMARKS,
-        llm=llm if settings.llm_summary else None,
+        llm=build_llm(settings, summary=True) if settings.llm_summary else None,
         screener=screener,
     )
     report = engine.run(market)

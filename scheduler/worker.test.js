@@ -26,10 +26,12 @@ test("정해진 시각에 맞는 워크플로만 부른다", () => {
   assert.deepEqual(dueWorkflows(at("2026-10-26T14:40:00Z")), ["trade-us.yml"]);
   assert.deepEqual(dueWorkflows(at("2026-10-26T16:17:00Z")), ["trade-us.yml"]);
   assert.deepEqual(dueWorkflows(at("2026-10-26T17:47:00Z")), ["stoploss-us.yml"]);
+  assert.deepEqual(dueWorkflows(at("2026-10-25T23:17:00Z")), ["preview-kr.yml"]); // 한국 월 08:17
+  assert.deepEqual(dueWorkflows(at("2026-10-26T14:17:00Z")), ["preview-us.yml"]);
 });
 
 test("다른 시각과 주말에는 부르지 않는다", () => {
-  assert.deepEqual(dueWorkflows(at("2026-10-26T14:17:00Z")), []); // 깨어나는 분이지만 표에 없음
+  assert.deepEqual(dueWorkflows(at("2026-10-26T15:17:00Z")), []); // 깨어나는 분이지만 표에 없음
   assert.deepEqual(dueWorkflows(at("2026-10-26T23:47:00Z")), []);
   assert.deepEqual(dueWorkflows(at("2026-10-30T23:40:00Z")), []); // 금(UTC) 23:40 = 한국 토요일
   assert.deepEqual(dueWorkflows(at("2026-10-31T00:47:00Z")), []); // 토요일
@@ -47,8 +49,10 @@ test("하루에 각 실행이 한 번씩 돈다", () => {
     "stoploss-kr.yml": 1,
     "trade-us.yml": 2,
     "stoploss-us.yml": 1,
+    "preview-kr.yml": 1,
+    "preview-us.yml": 1,
   });
-  assert.equal(SCHEDULE.length, 6);
+  assert.equal(SCHEDULE.length, 8);
 });
 
 test("잘못된 cron은 조용히 넘어가지 않는다", () => {

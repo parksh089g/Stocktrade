@@ -207,6 +207,16 @@ class SupabaseStore(Store):
             settings=settings, secrets={str(r["name"]): str(r["value"]) for r in secrets}
         )
 
+    def get_universe_rows(self) -> list[dict[str, Any]]:
+        return (
+            self._request(
+                "GET",
+                "universe",
+                params={"select": "market,symbol,name,exchange", "order": "market,created_at"},
+            )
+            or []
+        )
+
     # ---- 연결 확인 도구용 ----
 
     def check_columns(self, table: str, columns: Sequence[str]) -> None:

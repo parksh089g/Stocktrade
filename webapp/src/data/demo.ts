@@ -14,7 +14,10 @@ import type {
   ReportOrder,
   ReportOrderResult,
   RunReport,
+  ExitInfo,
+  ExitSnapshot,
   RunRow,
+  ScreenResult,
   SecretName,
   SecretStatus,
   Side,
@@ -22,6 +25,7 @@ import type {
   SkippedSignal,
   Snapshot,
   SwitchState,
+  UniverseRow,
 } from "../lib/types";
 import type { DataSource } from "./source";
 
@@ -321,6 +325,33 @@ function build(now: Date) {
     failed.error = failed.report.error = "ReadTimeout: KIS 해외 잔고 조회가 응답하지 않습니다. 주문하지 않았습니다";
     failed.report.balance = null;
   }
+  // 악재 판정(섀도 모드) 기록: 판정과 그날 가격(전날 종가)
+  const screened: [Market, number, ScreenResult[], Record<string, number>][] = [
+    ["KR", 15, [{ market: "KR", symbol: "035420", strategy: "trend_ma", verdict: "VETO", reason: "유상증자결정(제3자배정) 공시가 있어 매수 보류" }], { "035420": 221500 }],
+    ["KR", 12, [{ market: "KR", symbol: "005380", strategy: "rsi_rebound", verdict: "OK", reason: "최근 공시는 정기보고서와 배당뿐" }], { "005380": 243000 }],
+    ["KR", 4, [{ market: "KR", symbol: "000660", strategy: "rsi_rebound", verdict: "OK", reason: "자기주식 취득 결정 외 특이 공시 없음" }], { "000660": 198000 }],
+    ["US", 9, [{ market: "US", symbol: "NVDA", strategy: "trend_ma", verdict: "OK", reason: "10-Q, Form 4 등 일상 공시" }], { NVDA: 181.2 }],
+    ["US", 3, [{ market: "US", symbol: "JPM", strategy: "rsi_rebound", verdict: "UNKNOWN", reason: "SEC EDGAR 응답 시간 초과" }], { JPM: 297.4 }],
+  ];
+  for (const [market, daysAgo, screens, prices] of screened) {
+    const r = find(market, daysAgo);
+    if (!r?.report || r.report.status === "ERROR") continue;
+    r.report.screens = screens;
+    r.report.prices = { ...prices, ...(r.report.prices ?? {}) };
+  }
+  // 가장 최근 매매 실행에 보유분의 매도 조건
+  const exits: ExitInfo[] = [
+    { market: "KR", symbol: "005930", strategy: "trend_ma", stop_price: "63450", notes: ["평균단가 70,500의 10% 아래(63,450)면 손절", "20일선 72,300이 60일선 70,100보다 +3.1%. 아래로 내려가면(데드크로스) 매도"] },
+    { market: "KR", symbol: "000660", strategy: "rsi_rebound", stop_price: "188100", notes: ["평균단가 198,000의 5% 아래(188,100)면 손절", "RSI 41.6. 50 이상이면 매도", "보유 4/10일. 10일째 매도"] },
+    { market: "US", symbol: "NVDA", strategy: "trend_ma", stop_price: "163.08", notes: ["평균단가 181.20의 10% 아래(163.08)면 손절", "20일선 185.90이 60일선 179.40보다 +3.6%. 아래로 내려가면(데드크로스) 매도"] },
+    { market: "US", symbol: "AAPL", strategy: "rsi_rebound", stop_price: "214.80", notes: ["평균단가 226.10의 5% 아래(214.80)면 손절", "RSI 44.9. 50 이상이면 매도", "보유 7/10일. 10일째 매도"] },
+  ];
+  for (const market of ["KR", "US"] as Market[]) {
+    const latestTrade = runs
+      .filter((r) => r.market === market && r.report && !r.report.stop_loss_only && r.status === "OK")
+      .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))[0];
+    if (latestTrade?.report) latestTrade.report.exits = exits.filter((e) => e.market === market);
+  }
   const warned = find("US", 1);
   if (warned?.report) warned.report.warnings = ["AAPL: 전략 기록 4주, 계좌 5주로 다릅니다"];
 
@@ -364,6 +395,12 @@ export function createDemoSource(now: Date = new Date()): DataSource {
   const secrets = new Map<SecretName, SecretStatus>([
     ["llm_api_key", { name: "llm_api_key", hint: "x7Qa", updated_at: at(now, 9, "07:49") }],
   ]);
+  // 데모: 국내는 웹앱 목록이 비어 기본 목록을 쓰고, 미국은 웹앱에서 고친 목록을 쓴다
+  let universe: UniverseRow[] = [
+    { market: "US", symbol: "AAPL", name: "Apple", exchange: "NASDAQ", created_at: at(now, 9, "07:40") },
+    { market: "US", symbol: "MSFT", name: "Microsoft", exchange: "NASDAQ", created_at: at(now, 9, "07:41") },
+    { market: "US", symbol: "JPM", name: "JPMorgan", exchange: "NYSE", created_at: at(now, 9, "07:42") },
+  ];
   const wait = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 120));
   const byMode = <T extends { mode: Mode }>(rows: T[], mode: Mode) => rows.filter((r) => r.mode === mode);
   const withoutReport = (r: RunRow): RunRow => ({ ...r, report: undefined });
@@ -391,6 +428,19 @@ export function createDemoSource(now: Date = new Date()): DataSource {
       // 데모는 끝 4자리만 기억한다
       if (value) secrets.set(name, { name, hint: value.slice(-4), updated_at: new Date().toISOString() });
       else secrets.delete(name);
+      return wait(undefined);
+    },
+
+    listUniverse: () => wait([...universe]),
+    addUniverse: (row) => {
+      if (universe.some((r) => r.market === row.market && r.symbol === row.symbol)) {
+        return Promise.reject(new Error("이미 목록에 있는 종목입니다"));
+      }
+      universe = [...universe, { ...row, created_at: new Date().toISOString() }];
+      return wait(undefined);
+    },
+    deleteUniverse: (market, symbol) => {
+      universe = universe.filter((r) => !(r.market === market && r.symbol === symbol));
       return wait(undefined);
     },
 
@@ -431,6 +481,28 @@ export function createDemoSource(now: Date = new Date()): DataSource {
             benchmark: r.report?.benchmark ?? null,
           }))
           .reverse(),
+      ),
+
+    latestExits: (mode) => {
+      const out: Partial<Record<Market, ExitSnapshot>> = {};
+      for (const r of byMode(runs, mode)) {
+        const rep = r.report;
+        if (!rep?.exits || rep.stop_loss_only || out[r.market]) continue;
+        out[r.market] = { market: r.market, startedAt: r.started_at, exits: rep.exits };
+      }
+      return wait(out);
+    },
+    screenHistory: (mode) =>
+      wait(
+        byMode(runs, mode)
+          .filter((r) => (r.report?.screens ?? []).length > 0)
+          .map((r) => ({
+            runId: r.id,
+            market: r.market,
+            startedAt: r.started_at,
+            screens: r.report?.screens ?? [],
+            prices: r.report?.prices ?? {},
+          })),
       ),
 
     listPositions: (mode) => wait(byMode(positions, mode)),

@@ -308,3 +308,13 @@ def test_run_report_json_has_account_snapshot_for_web_app():
         "close": "31000",
         "bar_date": "2026-10-23",
     }
+
+
+def test_universe_rows(store):
+    assert store.get_universe_rows() == []
+    rows = [{"market": "KR", "symbol": "000660", "name": "SK하이닉스", "exchange": None}]
+    if isinstance(store, MemoryStore):
+        store.universe_rows = list(rows)
+    else:
+        store.test_fake.tables["universe"] = list(rows)
+    assert store.get_universe_rows() == rows

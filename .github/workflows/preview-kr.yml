@@ -1,0 +1,41 @@
+# 국내 주식 주문 예정 미리보기. 매매 실행 20분쯤 전에 같은 계산을 해 보고 낼 주문만 알린다(주문하지 않음).
+# 마음에 들지 않으면 웹앱에서 일시정지를 켜면 뒤이은 매매 실행이 새 주문을 내지 않는다(손절 매도는 나간다).
+# 낼 주문이 없으면 기록과 알림을 남기지 않는다. 설정 방법은 docs/SETUP.md 4장.
+name: preview-kr
+
+on:
+  schedule:
+    # 한국 시간 월~금 08:17(UTC 일~목 23:17). 매매 실행(08:40) 20분쯤 전.
+    # 미리보기는 정시에 와야 쓸모가 있어 Cloudflare 예약이 주로 부른다. GitHub 예약이 늦게 와서
+    # 매매 실행이 이미 끝났으면 엔진이 조용히 끝낸다.
+    - cron: "17 23 * * 0-4"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: (쓰지 않음. 미리보기는 언제나 주문하지 않는다. Cloudflare 예약이 같은 입력값을 보내서 남겨 둔다)
+        type: boolean
+        default: true
+      scheduled:
+        description: 예약 실행으로 돌리기(Cloudflare 예약이 쓴다. 손으로 실행할 때는 끈 채로 둔다)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# 국내/미국 실행이 겹치지 않게 차례로 돈다(같은 KIS 키의 초당 호출 한도를 나눠 쓰지 않게)
+concurrency:
+  group: trade
+  cancel-in-progress: false
+
+jobs:
+  run:
+    # 예약 실행(GitHub 예약, Cloudflare 예약)은 저장소 변수 SCHEDULE_ENABLED가 true일 때만 돈다.
+    # 손으로 실행은 언제나 된다.
+    if: (github.event_name == 'workflow_dispatch' && inputs.scheduled != true) || vars.SCHEDULE_ENABLED == 'true'
+    uses: ./.github/workflows/engine.yml
+    with:
+      market: KR
+      scheduled: ${{ github.event_name == 'schedule' || inputs.scheduled == true }}
+      preview: true
+    secrets: inherit

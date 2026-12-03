@@ -16,7 +16,7 @@ from decimal import Decimal
 import pandas as pd
 
 from trading.core.clock import trading_date
-from trading.core.models import Market, Position, Side, Signal
+from trading.core.models import ExitInfo, Market, Position, Side, Signal
 from trading.strategies.base import MarketContext, Strategy
 from trading.strategies.indicators import sma
 
@@ -96,6 +96,38 @@ class TrendMA(Strategy):
         if s < lo:
             return self._signal(market, symbol, Side.SELL, bars, f"데드크로스: {ma_text}")
         return None
+
+    def _exit_info(self, market: Market, bars: pd.DataFrame, position: Position) -> ExitInfo:
+        close = bars["close"]
+        fmt = market.format_price
+        stop = position.avg_price * (1 - self.stop_loss)
+        notes = [
+            f"평균단가 {fmt(position.avg_price)}의 {self.stop_loss:.0%} 아래({fmt(stop)})면 손절"
+        ]
+        if self.trailing_stop is not None:
+            entry_day = pd.Timestamp(trading_date(market, position.opened_at))
+            held = close[close.index >= entry_day]
+            if not held.empty:
+                peak = Decimal(str(held.max()))
+                trail = peak * (1 - self.trailing_stop)
+                notes.append(
+                    f"산 뒤 고점 {fmt(peak)}의 {self.trailing_stop:.0%} 아래({fmt(trail)})면 매도"
+                )
+                stop = max(stop, trail)
+        s = sma(close, self.short).iloc[-1]
+        lo = sma(close, self.long).iloc[-1]
+        gap = (s / lo - 1) if lo else 0
+        notes.append(
+            f"{self.short}일선 {fmt(s)}이 {self.long}일선 {fmt(lo)}보다 {gap:+.1%}. "
+            "아래로 내려가면(데드크로스) 매도"
+        )
+        return ExitInfo(
+            market=market,
+            symbol=position.symbol,
+            strategy=self.id,
+            stop_price=stop,
+            notes=notes,
+        )
 
     def _market_ok(self, context: MarketContext) -> bool:
         """시장 필터: 지수가 market_filter일 이동평균 위일 때만 산다. 지수를 모르면 사지 않는다."""

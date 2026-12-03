@@ -13,7 +13,7 @@ from typing import ClassVar
 
 import pandas as pd
 
-from trading.core.models import Market, Position, Side, Signal
+from trading.core.models import ExitInfo, Market, Position, Side, Signal
 
 
 @dataclass(frozen=True)
@@ -58,6 +58,15 @@ class Strategy(ABC):
             return None
         # 더 많이 넘어와도 lookback개만 쓴다. 지수평활 지표가 넘겨받은 길이에 따라 달라지지 않게.
         return self._evaluate(market, symbol, bars.tail(self.lookback), position, context)
+
+    def exit_info(self, market: Market, bars: pd.DataFrame, position: Position) -> ExitInfo | None:
+        """보유분의 매도 조건과 지금 상태(웹앱에 보여 줄 것). 일봉이 모자라면 None."""
+        if len(bars) < self.lookback:
+            return None
+        return self._exit_info(market, bars.tail(self.lookback), position)
+
+    def _exit_info(self, market: Market, bars: pd.DataFrame, position: Position) -> ExitInfo | None:
+        return None
 
     @abstractmethod
     def _evaluate(

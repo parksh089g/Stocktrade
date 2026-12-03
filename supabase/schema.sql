@@ -126,6 +126,23 @@ create table if not exists public.engine_settings (
 );
 insert into public.engine_settings (id) values (1) on conflict (id) do nothing;
 
+-- 매매 대상 종목(웹앱 설정 화면에서 소유자가 고친다). 한 시장에 한 줄이라도 있으면 엔진은 그 시장에서
+-- config/universe.toml 대신 이 목록을 쓴다. 비어 있으면 toml을 쓴다. 모의투자와 실전이 같은 목록을 쓴다.
+-- 목록에서 빼도 이미 들고 있는 종목은 전략이 팔 때까지 계속 관리한다(새로 사지만 않는다)
+create table if not exists public.universe (
+  market text not null check (market in ('KR', 'US')),
+  symbol text not null,
+  name text not null default '' check (length(name) <= 50),
+  exchange text check (exchange in ('NASDAQ', 'NYSE', 'AMEX')),
+  created_at timestamptz not null default now(),
+  primary key (market, symbol),
+  -- 국내는 6자리 숫자, 미국은 대문자(점 포함) 1~10자와 거래소(KIS 주문에 필요)
+  constraint universe_symbol check (
+    (market = 'KR' and symbol ~ '^[0-9]{6}$' and exchange is null)
+    or (market = 'US' and symbol ~ '^[A-Z][A-Z.]{0,9}$' and exchange is not null)
+  )
+);
+
 -- 웹앱을 쓸 수 있는 사람. 웹앱에서 처음 가입한 뒤 대시보드에서 직접 한 줄 넣는다
 create table if not exists public.owners (
   user_id uuid primary key references auth.users (id) on delete cascade
@@ -169,6 +186,7 @@ alter table public.push_subscriptions enable row level security;
 alter table public.owners enable row level security;  -- 정책 없음: 웹앱에서는 볼 수 없다
 alter table public.engine_cache enable row level security;  -- 정책 없음: 웹앱에서는 볼 수 없다
 alter table public.engine_settings enable row level security;
+alter table public.universe enable row level security;
 
 drop policy if exists "owner read" on public.trading_switch;
 create policy "owner read" on public.trading_switch
@@ -201,6 +219,10 @@ create policy "owner read" on public.engine_settings
 drop policy if exists "owner update" on public.engine_settings;
 create policy "owner update" on public.engine_settings
   for update to authenticated using (public.is_owner()) with check (public.is_owner());
+
+drop policy if exists "owner manages" on public.universe;
+create policy "owner manages" on public.universe
+  for all to authenticated using (public.is_owner()) with check (public.is_owner());
 
 -- ---------------------------------------------------------------- 엔진 비밀값(Supabase Vault)
 -- 웹앱에서 넣는 API 키(LLM, DART). Vault가 암호화해서 저장한다.

@@ -8,6 +8,7 @@
 - 잔고          GET  /uapi/domestic-stock/v1/trading/inquire-balance              TTTC8434R
 - 매수가능      GET  /uapi/domestic-stock/v1/trading/inquire-psbl-order           TTTC8908R
 - 일별주문체결  GET  /uapi/domestic-stock/v1/trading/inquire-daily-ccld           TTTC0081R
+- 정정취소      POST /uapi/domestic-stock/v1/trading/order-rvsecncl                TTTC0013U
 미국
 - 현재가        GET  /uapi/overseas-price/v1/quotations/price                     HHDFS00000300
 - 일봉(100개)   GET  /uapi/overseas-price/v1/quotations/dailyprice                HHDFS76240000
@@ -15,6 +16,7 @@
 - 잔고          GET  /uapi/overseas-stock/v1/trading/inquire-balance              TTTS3012R
 - 매수가능금액  GET  /uapi/overseas-stock/v1/trading/inquire-psamount             TTTS3007R
 - 주문체결내역  GET  /uapi/overseas-stock/v1/trading/inquire-ccnl                 TTTS3035R
+- 정정취소      POST /uapi/overseas-stock/v1/trading/order-rvsecncl                TTTT1004U
 모의투자 TR ID는 앞 글자가 V다. 단 미국 매도는 VTTT1001U.
 
 모의투자 제약: 미국은 지정가만, 미국 잔고는 거래소별로 따로 조회, 미국 주문체결내역은
@@ -73,6 +75,7 @@ class TR:
     KR_BALANCE = ("TTTC8434R", "VTTC8434R")
     KR_BUYABLE = ("TTTC8908R", "VTTC8908R")
     KR_ORDERS = ("TTTC0081R", "VTTC0081R")
+    KR_CANCEL = ("TTTC0013U", "VTTC0013U")
     US_PRICE = ("HHDFS00000300", "HHDFS00000300")
     US_DAILY = ("HHDFS76240000", "HHDFS76240000")
     US_BUY = ("TTTT1002U", "VTTT1002U")
@@ -80,6 +83,7 @@ class TR:
     US_BALANCE = ("TTTS3012R", "VTTS3012R")
     US_BUYABLE = ("TTTS3007R", "VTTS3007R")
     US_ORDERS = ("TTTS3035R", "VTTS3035R")
+    US_CANCEL = ("TTTT1004U", "VTTT1004U")
 
 
 def parse_account(account_no: str) -> tuple[str, str]:
@@ -237,6 +241,66 @@ class KisBroker(BrokerAdapter):
         ]
 
     def get_orders(self, market: Market, day: date) -> list[OrderResult]:
+        parse = parse_kr_order if market is Market.KR else parse_us_order
+        return [r for row in self._order_rows(market, day) if (r := parse(row)) is not None]
+
+    def cancel_order(self, result: OrderResult) -> None:
+        """미체결 주문의 남은 수량 전부를 취소한다. 증권사가 받지 않으면 BrokerError."""
+        order = result.order
+        odno = result.broker_order_id
+        if not odno:
+            raise BrokerError(f"KIS: {order.symbol} 주문번호가 없어 취소할 수 없습니다")
+        left = order.qty - result.filled_qty
+        try:
+            if order.market is Market.KR:
+                # 국내 취소에는 주문 때 받은 조직번호가 필요하다. 주문 내역에서 찾는다.
+                day = trading_date(Market.KR, result.created_at)
+                row = next(
+                    (
+                        r
+                        for r in self._order_rows(Market.KR, day)
+                        if _order_no(r.get("odno")) == odno and not _is_amend_row(r)
+                    ),
+                    None,
+                )
+                if row is None:
+                    raise BrokerError(f"KIS: 취소할 주문 {odno}을 주문 내역에서 찾지 못했습니다")
+                self._client.post(
+                    f"{_KR}/trading/order-rvsecncl",
+                    self._tr(TR.KR_CANCEL),
+                    self._account()
+                    | {
+                        "KRX_FWDG_ORD_ORGNO": str(row.get("ord_gno_brno") or "").strip(),
+                        "ORGN_ODNO": odno,
+                        "ORD_DVSN": "00",
+                        "RVSE_CNCL_DVSN_CD": "02",
+                        "ORD_QTY": "0",
+                        "ORD_UNPR": "0",
+                        "QTY_ALL_ORD_YN": "Y",
+                        "EXCG_ID_DVSN_CD": "KRX",
+                    },
+                )
+                return
+            self._client.post(
+                f"{_US_TRADE}/order-rvsecncl",
+                self._tr(TR.US_CANCEL),
+                self._account()
+                | {
+                    "OVRS_EXCG_CD": self._order_exchange(order.symbol),
+                    "PDNO": order.symbol,
+                    "ORGN_ODNO": odno,
+                    "RVSE_CNCL_DVSN_CD": "02",
+                    "ORD_QTY": str(left),
+                    "OVRS_ORD_UNPR": "0",
+                    "MGCO_APTM_ODNO": "",
+                    "ORD_SVR_DVSN_CD": "0",
+                },
+                overseas=True,
+            )
+        except KisApiError as e:
+            raise BrokerError(f"KIS: {order.symbol} 주문 취소 실패: {e.message} ({e.code})") from e
+
+    def _order_rows(self, market: Market, day: date) -> list[dict[str, Any]]:
         ymd = day.strftime("%Y%m%d")
         if market is Market.KR:
             rows, _ = self._client.get_pages(
@@ -260,33 +324,31 @@ class KisBroker(BrokerAdapter):
                 list_key="output1",
                 ctx_keys=("CTX_AREA_FK100", "CTX_AREA_NK100"),
             )
-            parse = parse_kr_order
-        else:
-            everything = "" if self._paper else "%"  # 모의투자는 ""(전체)만 된다
-            rows, _ = self._client.get_pages(
-                f"{_US_TRADE}/inquire-ccnl",
-                self._tr(TR.US_ORDERS),
-                self._account()
-                | {
-                    "PDNO": everything,
-                    "ORD_STRT_DT": ymd,
-                    "ORD_END_DT": ymd,
-                    "SLL_BUY_DVSN": "00",
-                    "CCLD_NCCS_DVSN": "00",
-                    "OVRS_EXCG_CD": everything,
-                    "SORT_SQN": "DS",
-                    "ORD_DT": "",
-                    "ORD_GNO_BRNO": "",
-                    "ODNO": "",
-                    "CTX_AREA_NK200": "",
-                    "CTX_AREA_FK200": "",
-                },
-                list_key="output",
-                ctx_keys=("CTX_AREA_FK200", "CTX_AREA_NK200"),
-                overseas=True,
-            )
-            parse = parse_us_order
-        return [r for row in rows if (r := parse(row)) is not None]
+            return rows
+        everything = "" if self._paper else "%"  # 모의투자는 ""(전체)만 된다
+        rows, _ = self._client.get_pages(
+            f"{_US_TRADE}/inquire-ccnl",
+            self._tr(TR.US_ORDERS),
+            self._account()
+            | {
+                "PDNO": everything,
+                "ORD_STRT_DT": ymd,
+                "ORD_END_DT": ymd,
+                "SLL_BUY_DVSN": "00",
+                "CCLD_NCCS_DVSN": "00",
+                "OVRS_EXCG_CD": everything,
+                "SORT_SQN": "DS",
+                "ORD_DT": "",
+                "ORD_GNO_BRNO": "",
+                "ODNO": "",
+                "CTX_AREA_NK200": "",
+                "CTX_AREA_FK200": "",
+            },
+            list_key="output",
+            ctx_keys=("CTX_AREA_FK200", "CTX_AREA_NK200"),
+            overseas=True,
+        )
+        return rows
 
     def _submit_order(self, order: Order) -> OrderResult:
         try:

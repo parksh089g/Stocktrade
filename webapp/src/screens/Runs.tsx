@@ -64,7 +64,7 @@ export function Runs() {
           <ul class="rows">
             {runs.map((run) => {
               const title = runTitle(run);
-              const tags = [title.includes("손절 확인") && "손절 확인", title.includes("시험 실행") && "시험 실행"].filter(Boolean);
+              const tags = [title.includes("손절 확인") && "손절 확인", title.includes("시험 실행") && "시험 실행", title.includes("주문 예정") && "미리보기"].filter(Boolean);
               return (
                 <li key={run.id}>
                   <a class="row-link" href={`/runs/${run.id}`}>
