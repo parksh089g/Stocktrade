@@ -137,3 +137,23 @@ def test_rejected_order_is_recorded_as_is(broker, store):
     [rec] = store.get_orders(KR, MON)
     assert rec.status is OrderStatus.REJECTED
     assert store.get_open_orders(KR) == []
+
+
+def test_order_missing_at_broker_is_closed_after_some_days(broker, store):
+    # 기록에는 있지만 증권사에는 없는 주문(예: 다른 계좌, 지워진 내역)
+    empty = FakeBroker(cash={KR: 0}, clock=lambda: datetime(2026, 10, 26, 8, 40, tzinfo=KST))
+    rec = place(broker, store, limit_order(qty=1))
+    assert rec.status is OrderStatus.SUBMITTED
+
+    first = sync_open_orders(KR, empty, store, TUE)
+    assert "찾지 못했습니다" in first.warnings[0]
+    assert len(store.get_open_orders(KR)) == 1  # 아직은 닫지 않는다
+
+    closed = sync_open_orders(KR, empty, store, date(2026, 10, 31))
+    assert "기록을 닫았습니다" in closed.warnings[0]
+    assert store.get_open_orders(KR) == []
+    [saved] = store.get_orders(KR, MON)
+    assert saved.status is OrderStatus.EXPIRED
+
+    # 닫은 뒤로는 경고가 다시 나오지 않는다
+    assert sync_open_orders(KR, empty, store, date(2026, 11, 2)).warnings == []

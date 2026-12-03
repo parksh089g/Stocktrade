@@ -86,6 +86,7 @@ class FakeKis:
         self.order_date = "20261026"  # 접수한 주문에 붙일 주문일자
         self.page_size = 2  # 잔고/주문체결 한 번에 주는 건수(연속 조회 시험용)
         self._next_odno = 1
+        self.cancelled: list[str] = []  # 취소한 원주문번호
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -145,12 +146,14 @@ class FakeKis:
             "/uapi/domestic-stock/v1/trading/inquire-psbl-order": self._kr_buyable,
             "/uapi/domestic-stock/v1/trading/order-cash": self._kr_order,
             "/uapi/domestic-stock/v1/trading/inquire-daily-ccld": self._kr_ccld,
+            "/uapi/domestic-stock/v1/trading/order-rvsecncl": self._kr_cancel,
             "/uapi/overseas-price/v1/quotations/price": self._us_price,
             "/uapi/overseas-price/v1/quotations/dailyprice": self._us_daily,
             "/uapi/overseas-stock/v1/trading/inquire-balance": self._us_balance,
             "/uapi/overseas-stock/v1/trading/inquire-psamount": self._us_buyable,
             "/uapi/overseas-stock/v1/trading/order": self._us_order,
             "/uapi/overseas-stock/v1/trading/inquire-ccnl": self._us_ccnl,
+            "/uapi/overseas-stock/v1/trading/order-rvsecncl": self._us_cancel,
         }
         body = json.loads(request.content) if request.content else {}
         return routes[path](tr_id, params, body, h.get("tr_cont", ""))
@@ -195,6 +198,7 @@ class FakeKis:
                 "ord_dt": self.order_date,
                 "ord_tmd": "084000",
                 "odno": odno,
+                "ord_gno_brno": "91252",
                 "orgn_odno": "0000000000",  # 모의투자 실제 응답처럼 새 주문도 0으로 채움
                 "pdno": body["PDNO"],
                 "sll_buy_dvsn_cd": "02" if tr_id.endswith("0012U") else "01",
@@ -218,6 +222,21 @@ class FakeKis:
         assert params["INQR_END_DT"] == day
         rows = [r for r in self.kr_orders if r["ord_dt"] == day]
         return self._page(rows, params, "CTX_AREA_NK100", "output1", {"output2": {}})
+
+    def _kr_cancel(self, tr_id, params, body, tr_cont):
+        assert tr_id.endswith("TTC0013U")
+        assert body["RVSE_CNCL_DVSN_CD"] == "02" and body["QTY_ALL_ORD_YN"] == "Y"
+        row = next((r for r in self.kr_orders if r["odno"] == body["ORGN_ODNO"]), None)
+        if row is None or body["KRX_FWDG_ORD_ORGNO"] != row["ord_gno_brno"]:
+            return self._fail("APBK0918", "정정/취소할 원주문이 없습니다")
+        left = int(row["ord_qty"]) - int(row["tot_ccld_qty"])
+        if left <= 0:
+            return self._fail("APBK0919", "취소 가능 수량이 없습니다")
+        row["cncl_yn"] = "Y"
+        row["cnc_cfrm_qty"] = str(left)
+        row["rmn_qty"] = "0"
+        self.cancelled.append(row["odno"])
+        return self._ok({"output": {"ODNO": self._odno()}})
 
     # ---- 미국 ----
 
@@ -276,6 +295,19 @@ class FakeKis:
             assert params["PDNO"] == "" and params["OVRS_EXCG_CD"] == ""
         rows = [r for r in self.us_orders if r["ord_dt"] == params["ORD_STRT_DT"]]
         return self._page(rows, params, "CTX_AREA_NK200", "output", {})
+
+    def _us_cancel(self, tr_id, params, body, tr_cont):
+        assert tr_id.endswith("TTT1004U")
+        assert body["RVSE_CNCL_DVSN_CD"] == "02" and body["OVRS_ORD_UNPR"] == "0"
+        odno = body["ORGN_ODNO"].lstrip("0")
+        row = next((r for r in self.us_orders if r["odno"] == odno), None)
+        if row is None:
+            return self._fail("APBK0918", "정정/취소할 원주문이 없습니다")
+        assert body["ORD_QTY"] == str(int(row["ft_ord_qty"]) - int(row["ft_ccld_qty"]))
+        row["prcs_stat_name"] = "취소"
+        row["nccs_qty"] = "0"
+        self.cancelled.append(body["ORGN_ODNO"])
+        return self._ok({"output": {"ODNO": self._odno()}})
 
     # ---- 응답 도움 ----
 

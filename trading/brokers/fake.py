@@ -218,6 +218,16 @@ class FakeBroker(BrokerAdapter):
             result = self._fill(result, price)
         return self._record(result)
 
+    def cancel_order(self, result: OrderResult) -> None:
+        self._maybe_fail("cancel_order")
+        for i, r in enumerate(self._orders):
+            if r.broker_order_id == result.broker_order_id:
+                if not r.status.is_open:
+                    raise BrokerError(f"fake: {r.broker_order_id}는 미체결 주문이 아닙니다")
+                self._orders[i] = r.model_copy(update={"status": OrderStatus.CANCELLED})
+                return
+        raise BrokerError(f"fake: {result.broker_order_id} 주문이 없습니다")
+
     # ---- 내부 ----
 
     def _maybe_fail(self, method: str) -> None:

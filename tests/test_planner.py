@@ -14,8 +14,11 @@ TODAY = date(2026, 10, 26)
 CONFIG = RiskConfig(strategy_weights={"a": D("0.5"), "b": D("0.5")})
 
 
-def sig(symbol="005930", side=Side.BUY, strategy="a", price=70_000, market=KR) -> Signal:
+def sig(
+    symbol="005930", side=Side.BUY, strategy="a", price=70_000, market=KR, stop_loss=False
+) -> Signal:
     return Signal(
+        stop_loss=stop_loss,
         market=market,
         symbol=symbol,
         side=side,
@@ -52,6 +55,7 @@ def plan(signals, *, positions=(), holdings=(), cash=10_000_000, equity=None, **
         bought_today=kw.pop("bought_today", D(0)),
         config=kw.pop("config", CONFIG),
         daily_buy_cap=kw.pop("daily_buy_cap", None),
+        **kw,
     )
 
 
@@ -220,3 +224,62 @@ def test_risk_config_validation():
     with pytest.raises(ValidationError):
         RiskConfig(strategy_weights={"a": D("0")})
     assert sum(RiskConfig().strategy_weights.values()) == 1
+
+
+HELD_10 = Holding(market=KR, symbol="005930", qty=10, avg_price=D(60_000))
+
+
+def test_stop_loss_sell_is_not_blocked_by_order_earlier_today():
+    # 아침 매도가 갭하락으로 걸려 있거나 다른 전략이 그날 샀어도 손절은 나간다
+    result = plan(
+        [sig(side=Side.SELL, stop_loss=True)],
+        positions=[pos(qty=10)],
+        holdings=[HELD_10],
+        ordered_today={"005930"},
+        stop_loss_tag="131700",
+    )
+    [planned] = result.orders
+    # 아침 주문 기록을 덮어쓰지 않게 주문 번호에 꼬리표가 붙는다
+    assert planned.order.client_order_id == "20261026-KR-005930-SELL-a-SL131700"
+    assert planned.order.qty == 10
+
+
+def test_normal_sell_is_still_blocked_by_order_earlier_today():
+    result = plan(
+        [sig(side=Side.SELL)], positions=[pos(qty=10)], holdings=[HELD_10], ordered_today={"005930"}
+    )
+    assert result.orders == []
+    assert result.skipped[0].reason == ALREADY_ORDERED
+
+
+def test_stop_loss_sells_what_the_account_has_when_less_than_record():
+    held_7 = Holding(market=KR, symbol="005930", qty=7, avg_price=D(60_000))
+    result = plan([sig(side=Side.SELL, stop_loss=True)], positions=[pos(qty=10)], holdings=[held_7])
+    [planned] = result.orders
+    assert planned.order.qty == 7
+    assert "7주만 매도" in result.warnings[0]
+
+
+def test_stop_loss_with_nothing_in_account_is_skipped():
+    result = plan([sig(side=Side.SELL, stop_loss=True)], positions=[pos(qty=10)], holdings=[])
+    assert result.orders == []
+    assert "매도하지 않았습니다" in result.warnings[0]
+
+
+def test_sell_limit_uses_current_price_when_lower():
+    # 장중 실행(미국): 지금 가격이 전날 종가보다 낮으면 그 가격 기준으로 판다
+    result = plan(
+        [sig(side=Side.SELL, price=70_000)],
+        positions=[pos(qty=10)],
+        holdings=[HELD_10],
+        current_prices={"005930": D(65_000)},
+    )
+    assert result.orders[0].order.limit_price == D(63_000)  # 65,000 × 0.97 = 63,050 → 호가 내림
+
+    higher = plan(
+        [sig(side=Side.SELL, price=70_000)],
+        positions=[pos(qty=10)],
+        holdings=[HELD_10],
+        current_prices={"005930": D(72_000)},
+    )
+    assert higher.orders[0].order.limit_price == D(67_900)  # 전날 종가 기준 그대로

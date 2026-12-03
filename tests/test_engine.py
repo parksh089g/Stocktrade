@@ -69,6 +69,11 @@ class Env:
         self.clock.now += timedelta(days=days)
 
 
+def done_marks(env: "Env") -> dict[str, str]:
+    """하루 한 번 실행 표시만(다른 엔진 캐시는 뺀다)."""
+    return {k: v for k, v in env.store.cache.items() if k.startswith("run_done_")}
+
+
 def make_env(
     prices=None,
     *,
@@ -482,11 +487,29 @@ def test_held_symbol_outside_universe_can_only_be_sold():
 
 
 def test_mismatch_between_records_and_account_is_warned(env: Env):
-    env.broker.set_holding(KR, "005930", 10, 60_000)
+    env.store.upsert_position(
+        Position(
+            market=KR,
+            symbol="005930",
+            strategy="a",
+            qty=10,
+            avg_price=D(60_000),
+            opened_at=datetime(2026, 10, 1, tzinfo=KST),
+        )
+    )
+    env.broker.set_holding(KR, "005930", 7, 60_000)
     report = env.run()
-    assert "005930: 전략 기록 0주, 계좌 10주로 다릅니다" in report.warnings
+    assert "005930: 전략 기록 10주, 계좌 7주로 다릅니다" in report.warnings
     assert "확인 필요" in env.message
     assert env.notification.urgent
+
+
+def test_holding_bought_by_hand_is_not_warned(env: Env):
+    # 전략 기록이 없는 종목(직접 산 종목)은 대조하지 않는다. 매 실행 '긴급' 알림이 되지 않게.
+    env.broker.set_holding(KR, "005930", 10, 60_000)
+    report = env.run()
+    assert report.warnings == []
+    assert not env.notification.urgent
 
 
 def test_daily_buy_cap():
@@ -737,7 +760,7 @@ def test_backup_run_after_done_does_nothing():
     env = make_env(once_per_day=True)
     env.a.signals = {"005930": Side.BUY}
     assert env.run().status is RunStatus.OK
-    assert env.store.cache == {"run_done_paper_KR_trade": "2026-10-26"}
+    assert done_marks(env) == {"run_done_paper_KR_trade": "2026-10-26"}
 
     env.clock.now += timedelta(hours=1)  # 백업 예약 실행
     env.a.signals = {"000660": Side.BUY}
@@ -754,7 +777,7 @@ def test_backup_run_retries_after_error():
     env.broker.fail_on.add("get_balance")
     env.a.signals = {"005930": Side.BUY}
     assert env.run().status is RunStatus.ERROR
-    assert env.store.cache == {}
+    assert done_marks(env) == {}
 
     env.broker.fail_on.clear()
     env.clock.now += timedelta(hours=1)
@@ -828,7 +851,7 @@ def test_without_once_per_day_every_run_counts():
     env = make_env()  # 손으로 실행
     env.run()
     assert env.run().status is RunStatus.OK
-    assert env.store.cache == {}
+    assert done_marks(env) == {}
 
 
 def test_done_marker_errors_do_not_stop_the_run():
@@ -845,7 +868,7 @@ def test_dry_run_does_not_mark_done():
     env = make_env(once_per_day=True, dry_run=True)
     env.run()
     assert env.run().status is RunStatus.OK
-    assert env.store.cache == {}
+    assert done_marks(env) == {}
 
 
 # ---- LLM 보조 기능(요약, 악재 판정 섀도 모드) ----
@@ -959,3 +982,178 @@ def test_stop_loss_check_does_not_screen():
     env.a.signals = {"005930": Side.BUY}
     env.run()
     assert source.asked == [] and screen_llm.calls == []
+
+
+# ---- 손절이 아침 주문에 막히지 않게 ----
+
+
+def test_stop_loss_check_replaces_stuck_morning_sell():
+    env = make_env(prices={"005930": 70_000})
+    hold(env, "005930", avg=80_000)
+    # 아침: 데드크로스 같은 일반 매도. 갭하락(지금 60,000)이라 지정가 67,900에 닿지 않는다
+    env.a.signals = {"005930": Side.SELL}
+    env.broker.set_price(KR, "005930", 60_000)
+    [morning] = env.run().orders
+    assert morning.status is OrderStatus.SUBMITTED
+
+    # 장 마감 전 손절 확인: 걸려 있던 매도를 취소하고 지금 가격으로 손절 매도를 낸다
+    env.engine.stop_loss_only = True
+    env.clock.now = MON_1317
+    env.a.stop_loss = {"005930"}
+    report = env.run()
+    assert [o.client_order_id for o in report.cancelled] == [morning.order.client_order_id]
+    [result] = report.orders
+    assert result.order.client_order_id == "20261026-KR-005930-SELL-a-SL131700"
+    assert (result.order.qty, result.order.limit_price) == (5, 58_200)  # 60,000 × 0.97
+    assert result.status is OrderStatus.FILLED
+    assert env.store.get_positions(KR) == []
+    statuses = {r.order.client_order_id: r.status for r in env.store.get_orders(KR, MON)}
+    assert statuses[morning.order.client_order_id] is OrderStatus.CANCELLED
+    assert "취소 1건" in env.message
+
+
+def test_stop_loss_sells_rest_after_partial_fill_of_stuck_sell():
+    env = make_env(prices={"005930": 70_000})
+    hold(env, "005930", qty=10, avg=80_000)
+    env.a.signals = {"005930": Side.SELL}
+    env.broker.set_price(KR, "005930", 60_000)
+    [morning] = env.run().orders
+    env.broker.fill_order(morning.broker_order_id, qty=4, price=67_900)
+
+    env.engine.stop_loss_only = True
+    env.clock.now = MON_1317
+    env.a.stop_loss = {"005930"}
+    report = env.run()
+    [result] = report.orders
+    assert result.order.qty == 6  # 취소 전에 체결된 4주를 빼고 판다
+    assert env.store.get_positions(KR) == []
+
+
+def test_stop_loss_goes_out_when_other_strategy_bought_same_symbol_today():
+    env = make_env(prices={"005930": 70_000})
+    hold(env, "005930", strategy="a", avg=80_000)
+    env.b.signals = {"005930": Side.BUY}
+    [buy] = env.run().orders
+    assert buy.order.strategy == "b"
+
+    env.engine.stop_loss_only = True
+    env.clock.now = MON_1317
+    env.b.signals = {}
+    env.a.signals = {"005930": Side.SELL}
+    env.a.stop_loss = {"005930"}
+    env.broker.set_price(KR, "005930", 60_000)
+    report = env.run()
+    assert report.cancelled == []  # b의 매수는 건드리지 않는다
+    [result] = report.orders
+    assert (result.order.side, result.order.strategy, result.order.qty) == (Side.SELL, "a", 5)
+
+
+def test_failed_cancel_is_warned_and_stop_loss_still_tried():
+    env = make_env(prices={"005930": 70_000})
+    hold(env, "005930", avg=80_000)
+    env.a.signals = {"005930": Side.SELL}
+    env.broker.set_price(KR, "005930", 60_000)
+    env.run()
+
+    env.broker.fail_on.add("cancel_order")
+    env.engine.stop_loss_only = True
+    env.clock.now = MON_1317
+    env.a.stop_loss = {"005930"}
+    report = env.run()
+    assert any("취소하지 못했습니다" in w for w in report.warnings)
+    [result] = report.orders
+    assert result.status is OrderStatus.REJECTED  # 걸려 있는 매도가 주식을 잡고 있다
+
+
+def test_dry_run_does_not_cancel():
+    env = make_env(prices={"005930": 70_000})
+    hold(env, "005930", avg=80_000)
+    env.a.signals = {"005930": Side.SELL}
+    env.broker.set_price(KR, "005930", 60_000)
+    env.run()
+
+    env.engine.stop_loss_only = True
+    env.engine.dry_run = True
+    env.clock.now = MON_1317
+    env.a.stop_loss = {"005930"}
+    report = env.run()
+    assert report.cancelled == []
+    assert len(report.planned) == 1
+    assert env.broker.get_orders(KR, MON)[0].status is OrderStatus.SUBMITTED
+
+
+# ---- 계좌 안전장치 ----
+
+
+def test_big_daily_loss_turns_on_pause():
+    env = make_env()
+    env.run()  # 월요일 총평가 1천만원을 기준으로 남긴다
+    env.broker._cash[KR] = D(9_400_000)  # 화요일 -6%
+    env.next_day()
+    env.a.signals = {"005930": Side.BUY}
+    report = env.run()
+    assert report.status is RunStatus.PAUSED
+    assert report.orders == []
+    assert env.store.get_pause().paused
+    assert "자동 일시정지" in env.store.get_pause().reason
+    assert any("6.0% 감소" in w for w in report.warnings)
+    assert env.notification.urgent
+
+
+def test_small_daily_loss_does_not_pause():
+    env = make_env()
+    env.run()
+    env.broker._cash[KR] = D(9_600_000)  # -4%
+    env.next_day()
+    assert env.run().status is RunStatus.OK
+    assert not env.store.get_pause().paused
+
+
+def test_daily_loss_compares_with_previous_day_not_earlier_run_today():
+    env = make_env()
+    env.run()
+    env.next_day()
+    env.broker._cash[KR] = D(9_700_000)  # -3%
+    env.run()
+    env.broker._cash[KR] = D(9_450_000)  # 같은 날 다시: 전날 대비 -5.5%
+    env.run()
+    assert env.store.get_pause().paused
+
+
+def test_repeated_errors_turn_on_pause():
+    env = make_env()
+    env.broker.fail_on.add("get_balance")
+    for _ in range(2):
+        assert env.run().status is RunStatus.ERROR
+    assert not env.store.get_pause().paused
+    report = env.run()
+    assert report.status is RunStatus.ERROR
+    assert env.store.get_pause().paused
+    assert any("3번 연달아 오류" in w for w in report.warnings)
+
+
+def test_success_resets_error_count():
+    env = make_env()
+    env.broker.fail_on.add("get_balance")
+    env.run()
+    env.run()
+    env.broker.fail_on.clear()
+    env.run()
+    env.broker.fail_on.add("get_balance")
+    env.run()
+    env.run()
+    assert not env.store.get_pause().paused
+
+
+def test_safety_switches_can_be_turned_off():
+    env = make_env()
+    env.engine.risk = RiskConfig(
+        strategy_weights={"a": D("0.5"), "b": D("0.5")},
+        auto_pause_daily_loss=None,
+        auto_pause_error_streak=None,
+    )
+    env.run()
+    env.broker._cash[KR] = D(5_000_000)
+    env.next_day()
+    env.run()
+    assert not env.store.get_pause().paused

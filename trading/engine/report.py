@@ -61,6 +61,8 @@ class RunReport(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     dry_run: bool = False  # 시험 실행: 계산만 하고 주문은 내지 않았다
     planned: list[Order] = Field(default_factory=list)  # 시험 실행에서 냈을 주문
+    # 손절 매도를 내려고 취소한, 체결되지 않고 걸려 있던 매도 주문
+    cancelled: list[Order] = Field(default_factory=list)
     stop_loss_only: bool = False  # 장 마감 전 손절 확인 실행: 보유 종목의 손절 매도만 봤다
     day_over: bool = False  # 휴장일이나 장 마감 후라 오늘은 더 할 일이 없다
     notify_failed: bool = False  # 알림을 못 보냈으면 실행 자체를 실패로 표시해 GitHub이 알리게 한다
@@ -125,6 +127,12 @@ def report_body(report: RunReport, names: Mapping[str, str] | None = None) -> st
             lines.append(
                 f" · {_SIDE[o.side]} {label(o.symbol)} {f.qty}주 @ {fmt(f.price)} [{o.strategy}]"
             )
+
+    if report.cancelled:
+        lines.append(f"취소 {len(report.cancelled)}건 (체결되지 않은 매도를 손절 매도로 바꿈)")
+        for o in report.cancelled:
+            price = f"지정가 {fmt(o.limit_price)}" if o.limit_price else "시장가"
+            lines.append(f" · {_SIDE[o.side]} {label(o.symbol)} {o.qty}주 {price} [{o.strategy}]")
 
     reasons = {(s.symbol, s.strategy): s.reason for s in report.signals}
     if report.orders:

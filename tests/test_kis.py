@@ -522,3 +522,39 @@ def test_kis_check_order_test_refused_in_live(check_env, monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert kis_check.main(["--order-test", "KR"]) == 2
     assert check_env.kr_orders == []
+
+
+def test_kr_cancel_open_order(make):
+    broker, fake = make()
+    broker.place_order(order())
+    fake.kr_orders[0].update(tot_ccld_qty="5", avg_prvs="70500", rmn_qty="12")
+    [placed] = broker.get_orders(KR, date(2026, 10, 26))
+    broker.cancel_order(placed)
+    assert fake.requests[-1].headers["tr_id"] == "VTTC0013U"
+    body = last_body(fake)
+    assert (body["ORGN_ODNO"], body["KRX_FWDG_ORD_ORGNO"]) == (placed.broker_order_id, "91252")
+    assert (body["RVSE_CNCL_DVSN_CD"], body["QTY_ALL_ORD_YN"]) == ("02", "Y")
+    [after] = broker.get_orders(KR, date(2026, 10, 26))
+    assert (after.status, after.filled_qty) == (OrderStatus.CANCELLED, 5)
+
+
+def test_kr_cancel_refused_is_broker_error(make):
+    broker, fake = make()
+    broker.place_order(order())
+    fake.kr_orders[0].update(tot_ccld_qty="17", avg_prvs="70400", rmn_qty="0")
+    [filled] = broker.get_orders(KR, date(2026, 10, 26))
+    with pytest.raises(BrokerError, match="취소 실패"):
+        broker.cancel_order(filled)
+
+
+def test_us_cancel_open_order(make):
+    broker, fake = make(FakeKis(paper=False))
+    broker.place_order(order(US, "AAPL", Side.SELL, qty=3, limit="182.35"))
+    fake.us_orders[0].update(ft_ccld_qty="1", ft_ccld_unpr3="182.40")
+    [placed] = broker.get_orders(US, date(2026, 10, 26))
+    broker.cancel_order(placed)
+    assert fake.requests[-1].headers["tr_id"] == "TTTT1004U"
+    body = last_body(fake)
+    assert (body["PDNO"], body["OVRS_EXCG_CD"], body["ORD_QTY"]) == ("AAPL", "NASD", "2")
+    [after] = broker.get_orders(US, date(2026, 10, 26))
+    assert (after.status, after.filled_qty) == (OrderStatus.CANCELLED, 1)

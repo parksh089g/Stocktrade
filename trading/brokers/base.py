@@ -60,3 +60,11 @@ class BrokerAdapter(ABC):
 
     @abstractmethod
     def _submit_order(self, order: Order) -> OrderResult: ...
+
+    def cancel_order(self, result: OrderResult) -> None:
+        """미체결(접수/부분체결) 주문의 남은 수량을 취소한다.
+
+        이미 체결됐거나 취소할 수 없으면 BrokerError를 던진다. 취소 뒤의 체결 수량은
+        get_orders()로 다시 확인한다. 기본은 취소를 지원하지 않는다.
+        """
+        raise UnsupportedOrderError(f"{self.name}: 주문 취소를 지원하지 않습니다")
