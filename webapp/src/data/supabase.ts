@@ -4,6 +4,8 @@ import type {
   Balance,
   EngineSettings,
   Benchmark,
+  ExitInfo,
+  ExitSnapshot,
   Market,
   Mode,
   Num,
@@ -207,6 +209,26 @@ export function createSupabaseSource(url: string, key: string): DataSource {
       }));
     },
 
+    async latestExits(mode) {
+      const out: Partial<Record<Market, ExitSnapshot>> = {};
+      for (const market of MARKETS) {
+        const row = one<{ market: Market; started_at: string; exits: ExitInfo[] | null }>(
+          await db
+            .from("runs")
+            .select("market,started_at,exits:report->exits")
+            .eq("mode", mode)
+            .eq("market", market)
+            .in("status", ["OK", "PAUSED"])
+            .eq("report->>stop_loss_only", "false")
+            .not("report->>exits", "is", null)
+            .order("started_at", { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+        );
+        if (row) out[market] = { market: row.market, startedAt: row.started_at, exits: row.exits ?? [] };
+      }
+      return out;
+    },
     async screenHistory(mode) {
       // 판정이 없는 실행(빈 목록, 2026-11-24 전 기록)은 report->>screens가 '[]'이거나 NULL이라 걸러진다
       const found = rows<ScreenQueryRow>(

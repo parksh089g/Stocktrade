@@ -10,7 +10,7 @@ from decimal import Decimal
 import pandas as pd
 
 from trading.core.clock import trading_date
-from trading.core.models import Market, Position, Side, Signal
+from trading.core.models import ExitInfo, Market, Position, Side, Signal
 from trading.strategies.base import MarketContext, Strategy
 from trading.strategies.indicators import rsi
 
@@ -77,3 +77,22 @@ class RsiRebound(Strategy):
         if held_days >= self.max_hold_days:
             return self._signal(market, symbol, Side.SELL, bars, f"보유 {held_days}일 경과")
         return None
+
+    def _exit_info(self, market: Market, bars: pd.DataFrame, position: Position) -> ExitInfo:
+        fmt = market.format_price
+        stop = position.avg_price * (1 - self.stop_loss)
+        r_now = rsi(bars["close"], self.period).iloc[-1]
+        entry_day = pd.Timestamp(trading_date(market, position.opened_at))
+        held_days = int((bars.index >= entry_day).sum())
+        avg = fmt(position.avg_price)
+        return ExitInfo(
+            market=market,
+            symbol=position.symbol,
+            strategy=self.id,
+            stop_price=stop,
+            notes=[
+                f"평균단가 {avg}의 {self.stop_loss:.0%} 아래({fmt(stop)})면 손절",
+                f"RSI {r_now:.1f}. {self.exit_level:.0f} 이상이면 매도",
+                f"보유 {held_days}/{self.max_hold_days}일. {self.max_hold_days}일째 매도",
+            ],
+        )

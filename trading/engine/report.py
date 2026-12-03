@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from trading.core.clock import format_kst
 from trading.core.models import (
     Balance,
+    ExitInfo,
     Market,
     Order,
     OrderResult,
@@ -63,7 +64,10 @@ class RunReport(BaseModel):
     planned: list[Order] = Field(default_factory=list)  # 시험 실행에서 냈을 주문
     # 손절 매도를 내려고 취소한, 체결되지 않고 걸려 있던 매도 주문
     cancelled: list[Order] = Field(default_factory=list)
+    # 보유분의 매도 조건과 지금 상태(웹앱 보유 화면용, 매매 실행만). 알림 본문에는 쓰지 않는다.
+    exits: list[ExitInfo] = Field(default_factory=list)
     stop_loss_only: bool = False  # 장 마감 전 손절 확인 실행: 보유 종목의 손절 매도만 봤다
+    preview: bool = False  # 주문 예정 미리보기: 곧 낼 주문을 계산만 해서 알렸다
     day_over: bool = False  # 휴장일이나 장 마감 후라 오늘은 더 할 일이 없다
     notify_failed: bool = False  # 알림을 못 보냈으면 실행 자체를 실패로 표시해 GitHub이 알리게 한다
     # 웹앱의 비중, 평가손익, 수익 곡선용 기록. 알림 본문에는 쓰지 않는다.
@@ -97,9 +101,13 @@ _ORDER_STATUS = {
 def report_title(report: RunReport) -> str:
     """알림 제목. 예: [모의투자] 국내 · 완료, [모의투자] 미국 · 완료 · 손절 확인"""
     mode = _MODE.get(report.mode, report.mode)
+    if report.preview and report.status is not RunStatus.ERROR:
+        return f"[{mode}] {report.market.label} · 주문 예정 {len(report.planned)}건"
     title = f"[{mode}] {report.market.label} · {_STATUS[report.status]}"
     if report.stop_loss_only:
         title += " · 손절 확인"
+    if report.preview:
+        return f"{title} · 주문 예정"
     return f"{title} · 시험 실행" if report.dry_run else title
 
 
@@ -148,7 +156,11 @@ def report_body(report: RunReport, names: Mapping[str, str] | None = None) -> st
                 lines.append(f"   ({reason})")
 
     if report.planned:
-        lines.append(f"주문 예정 {len(report.planned)}건 (시험 실행이라 내지 않음)")
+        lines.append(
+            f"주문 예정 {len(report.planned)}건 (곧 주문합니다. 막으려면 웹앱에서 일시정지)"
+            if report.preview
+            else f"주문 예정 {len(report.planned)}건 (시험 실행이라 내지 않음)"
+        )
         for o in report.planned:
             price = f"지정가 {fmt(o.limit_price)}" if o.limit_price else "시장가"
             lines.append(f" · {_SIDE[o.side]} {label(o.symbol)} {o.qty}주 {price} [{o.strategy}]")

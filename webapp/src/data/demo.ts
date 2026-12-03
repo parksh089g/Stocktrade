@@ -14,6 +14,8 @@ import type {
   ReportOrder,
   ReportOrderResult,
   RunReport,
+  ExitInfo,
+  ExitSnapshot,
   RunRow,
   ScreenResult,
   SecretName,
@@ -336,6 +338,19 @@ function build(now: Date) {
     r.report.screens = screens;
     r.report.prices = { ...prices, ...(r.report.prices ?? {}) };
   }
+  // 가장 최근 매매 실행에 보유분의 매도 조건
+  const exits: ExitInfo[] = [
+    { market: "KR", symbol: "005930", strategy: "trend_ma", stop_price: "63450", notes: ["평균단가 70,500의 10% 아래(63,450)면 손절", "20일선 72,300이 60일선 70,100보다 +3.1%. 아래로 내려가면(데드크로스) 매도"] },
+    { market: "KR", symbol: "000660", strategy: "rsi_rebound", stop_price: "188100", notes: ["평균단가 198,000의 5% 아래(188,100)면 손절", "RSI 41.6. 50 이상이면 매도", "보유 4/10일. 10일째 매도"] },
+    { market: "US", symbol: "NVDA", strategy: "trend_ma", stop_price: "163.08", notes: ["평균단가 181.20의 10% 아래(163.08)면 손절", "20일선 185.90이 60일선 179.40보다 +3.6%. 아래로 내려가면(데드크로스) 매도"] },
+    { market: "US", symbol: "AAPL", strategy: "rsi_rebound", stop_price: "214.80", notes: ["평균단가 226.10의 5% 아래(214.80)면 손절", "RSI 44.9. 50 이상이면 매도", "보유 7/10일. 10일째 매도"] },
+  ];
+  for (const market of ["KR", "US"] as Market[]) {
+    const latestTrade = runs
+      .filter((r) => r.market === market && r.report && !r.report.stop_loss_only && r.status === "OK")
+      .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))[0];
+    if (latestTrade?.report) latestTrade.report.exits = exits.filter((e) => e.market === market);
+  }
   const warned = find("US", 1);
   if (warned?.report) warned.report.warnings = ["AAPL: 전략 기록 4주, 계좌 5주로 다릅니다"];
 
@@ -448,6 +463,15 @@ export function createDemoSource(now: Date = new Date()): DataSource {
           .reverse(),
       ),
 
+    latestExits: (mode) => {
+      const out: Partial<Record<Market, ExitSnapshot>> = {};
+      for (const r of byMode(runs, mode)) {
+        const rep = r.report;
+        if (!rep?.exits || rep.stop_loss_only || out[r.market]) continue;
+        out[r.market] = { market: r.market, startedAt: r.started_at, exits: rep.exits };
+      }
+      return wait(out);
+    },
     screenHistory: (mode) =>
       wait(
         byMode(runs, mode)

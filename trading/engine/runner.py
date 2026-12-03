@@ -18,6 +18,12 @@ LLM 보조 기능(trading/llm, 설정했을 때만)
 계좌 안전장치(RiskConfig): 총평가금액이 전 거래일보다 정해 둔 비율 이상 줄었거나, 실행이 연달아
 오류로 끝나면 일시정지를 켠다. 일시정지라 새 매수는 멈추고 손절 매도는 계속 나간다.
 
+주문 예정 미리보기(preview)는 매매 실행 20분쯤 전에 같은 계산을 해 보고 낼 주문만 알린다.
+주문, 취소, 안전장치는 하지 않는다(시험 실행과 같다). 마음에 들지 않으면 웹앱에서 일시정지를 켜면
+뒤이은 매매 실행이 새 주문을 내지 않는다. 낼 주문이 없으면 기록과 알림을 남기지 않고, 그날 매매
+실행이 이미 끝났으면(예약이 늦게 온 경우) 조용히 끝낸다. 주문 시작 전에 돌므로 그 시각 검사는
+건너뛴다.
+
 손절 확인 실행(stop_loss_only)은 장 마감 전에 한 번 더 돌아 보유 종목의 손절만 본다.
 확정된 일봉 뒤에 지금 가격으로 만든 오늘 봉을 붙여 전략에 넘기고, 손절 매도 신호만 쓴다.
 매수와 일반 매도는 확정된 종가로만 판단하므로 내지 않는다. 알릴 일이 없으면 알림을 보내지 않는다.
@@ -49,6 +55,7 @@ from trading.brokers.base import BrokerAdapter
 from trading.core.clock import now_utc, trading_date
 from trading.core.log import redact
 from trading.core.models import (
+    ExitInfo,
     Holding,
     Instrument,
     Market,
@@ -122,6 +129,7 @@ class Engine:
         check_market_hours: bool = True,
         dry_run: bool = False,
         stop_loss_only: bool = False,
+        preview: bool = False,
         once_per_day: bool = False,
         index_symbols: Mapping[Market, str] | None = None,
         benchmarks: Mapping[Market, Instrument] | None = None,
@@ -141,7 +149,11 @@ class Engine:
         self.daily_buy_caps = dict(daily_buy_caps or {})
         self.secrets = list(secrets)
         self.check_market_hours = check_market_hours
-        self.dry_run = dry_run
+        if preview and stop_loss_only:
+            raise ValueError("주문 예정 미리보기와 손절 확인은 함께 쓸 수 없습니다")
+        # 미리보기는 주문을 내지 않는다(시험 실행처럼 계획만). 기록과 알림은 실제로 남긴다.
+        self.dry_run = dry_run or preview
+        self.preview = preview
         self.stop_loss_only = stop_loss_only
         self.once_per_day = once_per_day
         # 시장 지수(ETF) 종목. 주면 그 일봉을 MarketContext로 전략에 함께 넘긴다.
@@ -160,8 +172,14 @@ class Engine:
             started_at=self.clock(),
             dry_run=self.dry_run,
             stop_loss_only=self.stop_loss_only,
+            preview=self.preview,
         )
         today = trading_date(market, report.started_at)
+        if self.preview and self._trade_done_today(market, today):
+            logger.info("오늘 매매 실행이 이미 끝나 미리보기를 건너뜁니다")
+            report.status = RunStatus.SKIPPED
+            report.message = "오늘 매매 실행이 이미 끝났습니다"
+            return report
         if self._done_today(market, today):
             logger.info("오늘(%s) 이미 실행해서 건너뜁니다", today)
             report.status = RunStatus.SKIPPED
@@ -179,6 +197,13 @@ class Engine:
             report.error = self._clean(f"{type(e).__name__}: {e}. 주문하지 않았습니다")
         report.finished_at = self.clock()
         self._check_error_streak(market, report)
+
+        if self.preview and report.status is not RunStatus.ERROR and not report.planned:
+            # 낼 주문이 없으면 알릴 것이 없다(경고는 뒤이은 매매 실행이 알린다)
+            logger.info("미리보기: 낼 주문이 없어 기록과 알림을 남기지 않습니다")
+            if report.status in (RunStatus.OK, RunStatus.PAUSED) or report.day_over:
+                self._mark_done(market, today)
+            return report
 
         names = self._names(market)
         self._summarize(report, names)
@@ -198,7 +223,7 @@ class Engine:
             title=report_title(report),
             body=self._clean(report_body(report, names)),
             url=f"/runs/{run_id}" if run_id else "/",
-            urgent=report.status is RunStatus.ERROR or bool(report.warnings),
+            urgent=report.status is RunStatus.ERROR or (bool(report.warnings) and not self.preview),
         )
         try:
             self.notifier.send(notification)
@@ -228,7 +253,7 @@ class Engine:
                 report.day_over = True
                 return
             local_time = now.astimezone(market.timezone).time()
-            if local_time < market.order_start_time:
+            if local_time < market.order_start_time and not self.preview:
                 report.status = RunStatus.SKIPPED
                 report.message = (
                     f"주문 가능 시간 전입니다(현지 {market.order_start_time:%H:%M}부터)"
@@ -260,7 +285,7 @@ class Engine:
                 SkippedSignal(signal=s, reason=PAUSED_SKIP) for s in signals if not s.stop_loss
             ]
             signals = [s for s in signals if s.stop_loss]
-        if not self.stop_loss_only:
+        if not self.stop_loss_only and not self.preview:
             # 섀도 모드: 판정을 기록만 하고 signals는 그대로 둔다
             report.screens = self._screen(market, signals, today)
 
@@ -323,6 +348,7 @@ class Engine:
                         )
                     )
                 ]
+                report.exits += self._exit_infos(market, symbol, bars, strategies, pos_by_key)
             except Exception as e:
                 logger.exception("%s 신호 계산 실패", symbol)
                 report.warnings.append(
@@ -370,6 +396,27 @@ class Engine:
             prices[symbol] = price
             signals += found
         return signals, prices
+
+    def _exit_infos(
+        self,
+        market: Market,
+        symbol: str,
+        bars: pd.DataFrame,
+        strategies: list[Strategy],
+        pos_by_key: Mapping[tuple[str, str], Position],
+    ) -> list[ExitInfo]:
+        """보유분마다 매도 조건과 지금 상태(웹앱 보유 화면용). 실패해도 매매에는 영향 없다."""
+        infos = []
+        for s in strategies:
+            pos = pos_by_key.get((symbol, s.id))
+            if pos is None:
+                continue
+            try:
+                if info := s.exit_info(market, bars, pos):
+                    infos.append(info)
+            except Exception:
+                logger.warning("%s %s 매도 조건 계산 실패", symbol, s.id, exc_info=True)
+        return infos
 
     def _confirmed_bars(
         self, market: Market, symbol: str, today: date, count: int, report: RunReport
@@ -582,7 +629,7 @@ class Engine:
             return []
 
     def _summarize(self, report: RunReport, names: dict[str, str]) -> None:
-        if self.llm is None or not wants_summary(report):
+        if self.llm is None or self.preview or not wants_summary(report):
             return
         try:
             body = self._clean(report_body(report, names))
@@ -595,11 +642,19 @@ class Engine:
     # ---- 도움 함수 ----
 
     def _done_key(self, market: Market) -> str:
-        kind = "stoploss" if self.stop_loss_only else "trade"
+        kind = "stoploss" if self.stop_loss_only else "preview" if self.preview else "trade"
         return f"run_done_{self.mode}_{market}_{kind}"
 
+    def _trade_done_today(self, market: Market, today: date) -> bool:
+        """오늘 매매 실행이 끝났는지(미리보기가 늦게 왔을 때 건너뛰려고 본다)."""
+        try:
+            return self.store.get_cache(f"run_done_{self.mode}_{market}_trade") == today.isoformat()
+        except Exception:
+            logger.warning("오늘 매매 실행 여부를 읽지 못했습니다", exc_info=True)
+            return False
+
     def _done_today(self, market: Market, today: date) -> bool:
-        if not self.once_per_day or self.dry_run:
+        if not self.once_per_day or (self.dry_run and not self.preview):
             return False
         try:
             return self.store.get_cache(self._done_key(market)) == today.isoformat()
@@ -609,7 +664,7 @@ class Engine:
             return False
 
     def _mark_done(self, market: Market, today: date) -> None:
-        if not self.once_per_day or self.dry_run:
+        if not self.once_per_day or (self.dry_run and not self.preview):
             return
         try:
             self.store.put_cache(self._done_key(market), today.isoformat())

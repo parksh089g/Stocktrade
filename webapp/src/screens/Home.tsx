@@ -1,8 +1,10 @@
 // 홈: 바뀐 것(오늘 일어난 일)을 먼저, 그다음 시장별 총평가와 전략 비중.
 import { AllocationBar } from "../components/AllocationBar";
+import { PauseCard } from "../components/PauseCard";
 import { Banner, Card, Empty, LoadError, Loading, PnL, RunStatusChip } from "../components/ui";
 import { useApp, useAsync } from "../hooks";
-import { formatKst, formatMoney, kstMidnightIso, marketLabel } from "../lib/format";
+import { formatKst, formatKstDay, formatMoney, kstMidnightIso, marketLabel } from "../lib/format";
+import { KIND_LABEL, nextRuns } from "../lib/schedule";
 import { allocation, positionViews } from "../lib/portfolio";
 import { latestByMarket, runCounts, runTitle } from "../lib/runs";
 import { MARKETS, type RunRow, type Snapshot } from "../lib/types";
@@ -25,6 +27,37 @@ function countsText(run: RunRow): string {
 
 export function basisText(s: Snapshot): string {
   return `${formatKst(s.startedAt)} ${s.stopLossOnly ? "손절 확인 기준(그때 가격)" : "실행 기준(전날 종가)"}`;
+}
+
+/** 시장별 다음 예약 실행(한국 시간). 휴장일이면 엔진이 건너뛴다. */
+function NextRunsCard({ paused }: { paused: boolean }) {
+  const now = new Date();
+  return (
+    <Card>
+      <h2>다음 실행</h2>
+      <ul class="rows">
+        {MARKETS.map((m) => (
+          <li key={m} class="row">
+            <div class="row-top">
+              <span class="name">{marketLabel(m)}</span>
+            </div>
+            {nextRuns(m, now).map((r) => (
+              <div key={r.kind} class="row-top small" style={{ color: "var(--ink-2)" }}>
+                <span>{KIND_LABEL[r.kind]}</span>
+                <span class="end num">
+                  {formatKstDay(r.at)} {formatKst(r.at).split(" ")[1]}
+                </span>
+              </div>
+            ))}
+          </li>
+        ))}
+      </ul>
+      <p class="basis">
+        한국 시간 · 휴장일에는 건너뜁니다{paused ? " · 일시정지 중이라 매매 실행은 손절 매도만 냅니다" : ""} · 예약 실행은 GitHub 변수
+        SCHEDULE_ENABLED가 켜져 있을 때만 돕니다
+      </p>
+    </Card>
+  );
 }
 
 export function Home() {
@@ -51,14 +84,7 @@ export function Home() {
   return (
     <div class={data.loading ? "stale" : ""}>
       {data.error && <LoadError error={data.error} />}
-      {switchState.paused && (
-        <Banner tone="warning" icon="⏸">
-          <strong>일시정지 중</strong>
-          새 주문을 내지 않습니다. 손절 매도는 계속 나갑니다.
-          {switchState.reason && <div class="small">이유: {switchState.reason}</div>}
-          <div class="small muted">{formatKst(switchState.updated_at)}부터</div>
-        </Banner>
-      )}
+      <PauseCard compact />
       {MARKETS.map((m) => {
         const run = latest.get(m);
         return run?.status === "ERROR" ? (
@@ -90,6 +116,7 @@ export function Home() {
                     <span class="name">
                       {marketLabel(run.market)}
                       {runTitle(run).includes("손절 확인") ? " · 손절 확인" : ""}
+                      {run.report?.preview ? " · 주문 예정" : ""}
                     </span>
                     <span class="muted small num">{formatKst(run.started_at).split(" ")[1]}</span>
                     <span class="end">
@@ -105,6 +132,8 @@ export function Home() {
           </ul>
         )}
       </Card>
+
+      <NextRunsCard paused={switchState.paused} />
 
       {MARKETS.map((m) => {
         const snap = snapshots[m];

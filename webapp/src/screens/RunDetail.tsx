@@ -1,5 +1,6 @@
 // 실행 상세(푸시 알림을 누르면 열리는 화면): 체결, 주문과 근거, 주문 안 함과 이유, 확인 필요, 오류.
 import type { ComponentChildren } from "preact";
+import { PauseCard } from "../components/PauseCard";
 import { Banner, Card, Empty, LoadError, Loading, OrderStatusChip, RunStatusChip, SideChip, StrategyChip } from "../components/ui";
 import { useApp, useAsync } from "../hooks";
 import { formatKst, formatMoney, formatPrice, formatQty, marketLabel, symbolName } from "../lib/format";
@@ -51,6 +52,7 @@ function Details({ report }: { report: RunReport }) {
         </Banner>
       )}
       {report.message && <Banner tone="info">{report.message}</Banner>}
+      {report.preview && planned.length > 0 && <PauseCard compact />}
       {report.ai_summary && (
         <Card>
           <h2>요약(AI)</h2>
@@ -108,7 +110,13 @@ function Details({ report }: { report: RunReport }) {
         </Section>
       )}
       {planned.length > 0 && (
-        <Section title={`주문 예정 ${planned.length}건 (시험 실행이라 내지 않음)`}>
+        <Section
+          title={
+            report.preview
+              ? `주문 예정 ${planned.length}건 (곧 주문합니다. 막으려면 일시정지)`
+              : `주문 예정 ${planned.length}건 (시험 실행이라 내지 않음)`
+          }
+        >
           {planned.map((o) => (
             <li key={o.client_order_id} class="row">
               <OrderLine order={o} market={m} />

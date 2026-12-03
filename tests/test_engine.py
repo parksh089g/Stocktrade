@@ -1157,3 +1157,77 @@ def test_safety_switches_can_be_turned_off():
     env.next_day()
     env.run()
     assert not env.store.get_pause().paused
+
+
+# ---- 주문 예정 미리보기 ----
+
+MON_0817 = datetime(2026, 10, 26, 8, 17, tzinfo=KST)
+
+
+def test_preview_tells_planned_orders_without_ordering():
+    env = make_env(preview=True, once_per_day=True)
+    env.clock.now = MON_0817  # 주문 시작(08:30) 전이어도 계산한다
+    env.a.signals = {"005930": Side.BUY}
+    report = env.run()
+    assert report.preview and report.dry_run
+    assert [o.symbol for o in report.planned] == ["005930"]
+    assert env.broker_orders() == []
+    assert env.notification.title == "[모의투자] 국내 · 주문 예정 1건"
+    assert "막으려면 웹앱에서 일시정지" in env.message
+    assert not env.notification.urgent
+    assert len(env.store.runs) == 1
+    assert done_marks(env) == {"run_done_paper_KR_preview": "2026-10-26"}
+
+
+def test_preview_with_nothing_to_order_is_silent():
+    env = make_env(preview=True)
+    env.clock.now = MON_0817
+    report = env.run()
+    assert report.planned == []
+    assert env.notifier.messages == []
+    assert env.store.runs == []
+
+
+def test_preview_after_trade_run_is_skipped():
+    env = make_env(once_per_day=True)
+    env.a.signals = {"005930": Side.BUY}
+    env.run()  # 08:40 매매 실행
+    sent = len(env.notifier.messages)
+
+    late = Engine(
+        broker=env.broker,
+        store=env.store,
+        notifier=env.notifier,
+        strategies=[env.a, env.b],
+        universe=env.engine.universe,
+        risk=env.engine.risk,
+        clock=env.clock,
+        preview=True,
+        once_per_day=True,
+    )
+    env.clock.now += timedelta(hours=2)  # GitHub 예약이 늦게 왔다
+    report = late.run(KR)
+    assert report.status is RunStatus.SKIPPED
+    assert len(env.notifier.messages) == sent
+
+
+def test_preview_and_stop_loss_only_cannot_be_combined():
+    with pytest.raises(ValueError):
+        make_env(preview=True, stop_loss_only=True)
+
+
+def test_run_records_exit_conditions_of_held_positions():
+    env = make_env(prices={"005930": 80_000})
+    hold(env, "005930", strategy="trend_ma", avg=80_000)
+    engine = Engine(
+        broker=env.broker,
+        store=env.store,
+        notifier=env.notifier,
+        strategies=[TrendMA(short=2, long=3, entry_window=1)],
+        universe=env.engine.universe,
+        clock=env.clock,
+    )
+    report = engine.run(KR)
+    [info] = report.exits
+    assert (info.symbol, info.strategy, info.stop_price) == ("005930", "trend_ma", 72_000)
+    assert "매도 조건" not in env.message  # 알림 본문에는 넣지 않는다

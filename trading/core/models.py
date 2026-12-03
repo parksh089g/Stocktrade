@@ -170,6 +170,16 @@ class Position(_Frozen):
     opened_at: UtcDatetime
 
 
+class ExitInfo(_Frozen):
+    """보유분이 언제 팔리는지(웹앱 보유 화면용). 전략이 마지막 확정 일봉으로 계산한다."""
+
+    market: Market
+    symbol: str
+    strategy: str
+    stop_price: Decimal | None = None  # 종가가 이 가격 이하면 손절(고점 대비 손절 포함, 높은 쪽)
+    notes: list[str] = Field(default_factory=list)  # 그 밖의 매도 조건과 지금 상태
+
+
 class Balance(_Frozen):
     """시장(통화)별 계좌 잔고."""
 

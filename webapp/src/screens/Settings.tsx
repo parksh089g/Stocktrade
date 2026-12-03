@@ -1,5 +1,6 @@
 // 설정: 일시정지 스위치, AI 기능(LLM 키와 설정), 이 기기 알림, 보는 기록(모의투자/실전), 계정.
 import { useEffect, useState } from "preact/hooks";
+import { PauseCard } from "../components/PauseCard";
 import { Banner, Card } from "../components/ui";
 import { readStoredMode, useApp } from "../hooks";
 import {
@@ -14,86 +15,6 @@ import {
 import { formatKst } from "../lib/format";
 import { disablePush, enablePush, pushState, type PushState } from "../lib/push";
 import type { EngineSettings, EngineSettingsInput, Mode, SecretName, SecretStatus } from "../lib/types";
-
-function PauseCard() {
-  const { source, switchState, setSwitchState } = useApp();
-  const [confirming, setConfirming] = useState(false);
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  const apply = async (paused: boolean) => {
-    setBusy(true);
-    setError("");
-    try {
-      setSwitchState(await source.setPause(paused, paused ? reason.trim() || "웹앱에서 켬" : ""));
-      setConfirming(false);
-      setReason("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Card>
-      <h2>일시정지</h2>
-      <p class="basis">
-        {switchState.paused ? "켜짐" : "꺼짐"} · {formatKst(switchState.updated_at)}에 바뀜
-        {switchState.paused && switchState.reason ? ` · 이유: ${switchState.reason}` : ""}
-      </p>
-      <p class="small" style={{ margin: "0 0 12px" }}>
-        켜면 다음 실행부터 새 주문을 내지 않습니다. <strong>손절 매도는 계속 나갑니다.</strong> 예약 실행 자체를 멈추려면 GitHub
-        저장소 변수 SCHEDULE_ENABLED를 끕니다.
-      </p>
-      {error && (
-        <p class="error-text" role="alert">
-          {error}
-        </p>
-      )}
-      {switchState.paused ? (
-        confirming ? (
-          <div>
-            <p style={{ margin: "0 0 8px" }}>일시정지를 끄면 다음 실행부터 다시 주문합니다. 끌까요?</p>
-            <div class="choice">
-              <button class="btn" onClick={() => setConfirming(false)} disabled={busy}>
-                취소
-              </button>
-              <button class="btn primary" onClick={() => apply(false)} disabled={busy}>
-                {busy ? "바꾸는 중…" : "끄기"}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <button class="btn primary block" onClick={() => setConfirming(true)}>
-            일시정지 끄기
-          </button>
-        )
-      ) : confirming ? (
-        <div>
-          <label class="field">
-            <span>이유(알림과 기록에 남습니다)</span>
-            <input value={reason} maxLength={100} placeholder="예: 시장 점검" onInput={(e) => setReason(e.currentTarget.value)} />
-          </label>
-          <div class="choice">
-            <button class="btn" onClick={() => setConfirming(false)} disabled={busy}>
-              취소
-            </button>
-            <button class="btn danger" onClick={() => apply(true)} disabled={busy}>
-              {busy ? "바꾸는 중…" : "일시정지 켜기"}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <button class="btn danger block" onClick={() => setConfirming(true)}>
-          일시정지 켜기
-        </button>
-      )}
-    </Card>
-  );
-}
-
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
