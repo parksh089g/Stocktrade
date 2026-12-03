@@ -4,6 +4,7 @@ import { Banner, Card, Empty, LoadError, Loading, OrderStatusChip, RunStatusChip
 import { useApp, useAsync } from "../hooks";
 import { formatKst, formatMoney, formatPrice, formatQty, marketLabel, symbolName } from "../lib/format";
 import { orderReason, runTitle } from "../lib/runs";
+import { verdictLabel } from "../lib/screens";
 import type { Market, ReportOrder, RunReport } from "../lib/types";
 
 function Section({ title, children }: { title: string; children: ComponentChildren }) {
@@ -37,7 +38,10 @@ function Details({ report }: { report: RunReport }) {
   const planned = report.planned ?? [];
   const skipped = report.skipped ?? [];
   const warnings = report.warnings ?? [];
-  const nothing = !fills.length && !orders.length && !planned.length && !skipped.length && !warnings.length && !report.error;
+  const cancelled = report.cancelled ?? [];
+  const screens = report.screens ?? [];
+  const nothing =
+    !fills.length && !orders.length && !planned.length && !skipped.length && !warnings.length && !cancelled.length && !report.error;
   return (
     <>
       {report.error && (
@@ -47,6 +51,14 @@ function Details({ report }: { report: RunReport }) {
         </Banner>
       )}
       {report.message && <Banner tone="info">{report.message}</Banner>}
+      {report.ai_summary && (
+        <Card>
+          <h2>요약(AI)</h2>
+          <p class="small" style={{ margin: 0, whiteSpace: "pre-line" }}>
+            {report.ai_summary}
+          </p>
+        </Card>
+      )}
       {warnings.length > 0 && (
         <Section title={`확인 필요 ${warnings.length}건`}>
           {warnings.map((w, i) => (
@@ -68,6 +80,15 @@ function Details({ report }: { report: RunReport }) {
                   {formatQty(f.qty)} @ {formatPrice(f.price, m)}
                 </span>
               </div>
+            </li>
+          ))}
+        </Section>
+      )}
+      {cancelled.length > 0 && (
+        <Section title={`취소 ${cancelled.length}건 (체결되지 않은 매도를 손절 매도로 바꿈)`}>
+          {cancelled.map((o) => (
+            <li key={o.client_order_id} class="row">
+              <OrderLine order={o} market={m} />
             </li>
           ))}
         </Section>
@@ -107,6 +128,22 @@ function Details({ report }: { report: RunReport }) {
               </div>
               <div style={{ marginTop: "4px", fontWeight: 600 }}>{s.reason}</div>
               {s.signal.reason && <div class="reason">{s.signal.reason}</div>}
+            </li>
+          ))}
+        </Section>
+      )}
+      {screens.length > 0 && (
+        <Section title={`AI 악재 판정 ${screens.length}건 (기록만, 주문에 반영 안 함)`}>
+          {screens.map((s, i) => (
+            <li key={i} class="row">
+              <div class="row-top">
+                <span class="name">{symbolName(s.symbol)}</span>
+                <StrategyChip strategy={s.strategy} />
+                <span class={`end small ${s.verdict === "VETO" ? "error-text" : "muted"}`} style={{ fontWeight: 600 }}>
+                  {verdictLabel(s.verdict)}
+                </span>
+              </div>
+              {s.reason && <div class="reason">{s.reason}</div>}
             </li>
           ))}
         </Section>

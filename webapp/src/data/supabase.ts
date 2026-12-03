@@ -10,6 +10,7 @@ import type {
   OrderRow,
   PositionRow,
   RunRow,
+  ScreenResult,
   SecretStatus,
   Snapshot,
   SwitchState,
@@ -49,6 +50,14 @@ interface SnapshotRow {
   started_at: string;
   stop_loss_only: boolean | null;
   balance: Balance;
+  prices: Record<string, Num> | null;
+}
+
+interface ScreenQueryRow {
+  id: number;
+  market: Market;
+  started_at: string;
+  screens: ScreenResult[] | null;
   prices: Record<string, Num> | null;
 }
 
@@ -196,6 +205,28 @@ export function createSupabaseSource(url: string, key: string): DataSource {
         balance: r.balance,
         benchmark: r.benchmark,
       }));
+    },
+
+    async screenHistory(mode) {
+      // 판정이 없는 실행(빈 목록, 2026-11-24 전 기록)은 report->>screens가 '[]'이거나 NULL이라 걸러진다
+      const found = rows<ScreenQueryRow>(
+        await db
+          .from("runs")
+          .select("id,market,started_at,screens:report->screens,prices:report->prices")
+          .eq("mode", mode)
+          .neq("report->>screens", "[]")
+          .order("started_at", { ascending: false })
+          .limit(MAX_ROWS),
+      );
+      return found
+        .filter((r) => (r.screens ?? []).length > 0)
+        .map((r) => ({
+          runId: r.id,
+          market: r.market,
+          startedAt: r.started_at,
+          screens: r.screens ?? [],
+          prices: r.prices ?? {},
+        }));
     },
 
     async listPositions(mode) {

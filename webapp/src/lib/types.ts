@@ -114,6 +114,19 @@ export interface Benchmark {
   bar_date: string;
 }
 
+export type Verdict = "VETO" | "OK" | "UNKNOWN";
+
+/** 매수 신호 하나의 악재 판정(섀도 모드: 기록만, 주문에 쓰지 않음). trading/llm/models.py ScreenResult */
+export interface ScreenResult {
+  market: Market;
+  symbol: string;
+  strategy: string;
+  verdict: Verdict;
+  reason: string;
+  mode?: string;
+  model?: string;
+}
+
 export interface RunReport {
   market: Market;
   mode: Mode;
@@ -135,6 +148,11 @@ export interface RunReport {
   balance?: Balance | null;
   prices?: Record<string, Num>;
   benchmark?: Benchmark | null;
+  // 손절 매도를 내려고 취소한, 체결되지 않고 걸려 있던 매도(2026-12-03부터)
+  cancelled?: ReportOrder[];
+  // LLM 보조 기능(2026-11-24부터)
+  ai_summary?: string | null;
+  screens?: ScreenResult[];
 }
 
 export interface RunRow {
@@ -148,6 +166,15 @@ export interface RunRow {
   finished_at: string | null;
   summary: string;
   report?: RunReport;
+}
+
+/** 악재 판정이 있는 매매 실행 하나: 판정과 그 실행에서 쓴 가격(전날 종가). */
+export interface ScreenRun {
+  runId: number;
+  market: Market;
+  startedAt: string;
+  screens: ScreenResult[];
+  prices: Record<string, Num>;
 }
 
 /** 시장별 가장 최근의 잔고 기록(비중, 평가손익의 기준). */

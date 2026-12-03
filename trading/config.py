@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_model: str | None = None  # 비우면 어댑터 기본값(anthropic: claude-opus-5-5)
     llm_summary: bool = True  # LLM이 있으면 실행 요약을 알림 맨 앞에 붙인다
+    # 실행 요약용 모델. 짧은 요약이라 비우면 싼 모델(anthropic: claude-haiku-5-5)을 쓴다.
+    # 악재 판정은 llm_model을 그대로 쓴다.
+    llm_summary_model: str | None = None
     llm_screen: LlmScreenMode = "off"
     # 악재 판정용 공시 출처. 국내 OpenDART API 키, 미국 SEC EDGAR User-Agent("이름 연락처 이메일")
     dart_api_key: SecretStr | None = None

@@ -10,6 +10,7 @@ import type {
   OrderRow,
   PositionRow,
   RunRow,
+  ScreenRun,
   SecretName,
   SecretStatus,
   Snapshot,
@@ -50,6 +51,8 @@ export interface DataSource {
   latestSnapshots(mode: Mode): Promise<Partial<Record<Market, Snapshot>>>;
   /** 수익 곡선용: 매매 실행(손절 확인 제외)의 잔고와 비교 지수, 오래된 순서 */
   equityHistory(mode: Mode): Promise<EquityRow[]>;
+  /** 악재 판정(섀도 모드)이 있는 매매 실행, 최근 순서 */
+  screenHistory(mode: Mode): Promise<ScreenRun[]>;
 
   listPositions(mode: Mode): Promise<PositionRow[]>;
   listOrders(mode: Mode, opts: { limit: number; before?: string }): Promise<OrderRow[]>;

@@ -15,6 +15,7 @@ import type {
   ReportOrderResult,
   RunReport,
   RunRow,
+  ScreenResult,
   SecretName,
   SecretStatus,
   Side,
@@ -321,6 +322,20 @@ function build(now: Date) {
     failed.error = failed.report.error = "ReadTimeout: KIS 해외 잔고 조회가 응답하지 않습니다. 주문하지 않았습니다";
     failed.report.balance = null;
   }
+  // 악재 판정(섀도 모드) 기록: 판정과 그날 가격(전날 종가)
+  const screened: [Market, number, ScreenResult[], Record<string, number>][] = [
+    ["KR", 15, [{ market: "KR", symbol: "035420", strategy: "trend_ma", verdict: "VETO", reason: "유상증자결정(제3자배정) 공시가 있어 매수 보류" }], { "035420": 221500 }],
+    ["KR", 12, [{ market: "KR", symbol: "005380", strategy: "rsi_rebound", verdict: "OK", reason: "최근 공시는 정기보고서와 배당뿐" }], { "005380": 243000 }],
+    ["KR", 4, [{ market: "KR", symbol: "000660", strategy: "rsi_rebound", verdict: "OK", reason: "자기주식 취득 결정 외 특이 공시 없음" }], { "000660": 198000 }],
+    ["US", 9, [{ market: "US", symbol: "NVDA", strategy: "trend_ma", verdict: "OK", reason: "10-Q, Form 4 등 일상 공시" }], { NVDA: 181.2 }],
+    ["US", 3, [{ market: "US", symbol: "JPM", strategy: "rsi_rebound", verdict: "UNKNOWN", reason: "SEC EDGAR 응답 시간 초과" }], { JPM: 297.4 }],
+  ];
+  for (const [market, daysAgo, screens, prices] of screened) {
+    const r = find(market, daysAgo);
+    if (!r?.report || r.report.status === "ERROR") continue;
+    r.report.screens = screens;
+    r.report.prices = { ...prices, ...(r.report.prices ?? {}) };
+  }
   const warned = find("US", 1);
   if (warned?.report) warned.report.warnings = ["AAPL: 전략 기록 4주, 계좌 5주로 다릅니다"];
 
@@ -431,6 +446,19 @@ export function createDemoSource(now: Date = new Date()): DataSource {
             benchmark: r.report?.benchmark ?? null,
           }))
           .reverse(),
+      ),
+
+    screenHistory: (mode) =>
+      wait(
+        byMode(runs, mode)
+          .filter((r) => (r.report?.screens ?? []).length > 0)
+          .map((r) => ({
+            runId: r.id,
+            market: r.market,
+            startedAt: r.started_at,
+            screens: r.report?.screens ?? [],
+            prices: r.report?.prices ?? {},
+          })),
       ),
 
     listPositions: (mode) => wait(byMode(positions, mode)),

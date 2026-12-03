@@ -15,6 +15,10 @@ from trading.llm.base import LLMClient, LLMError
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-opus-5-5"
+# 실행 요약 기본 모델. 이미 정해진 결과를 2~3줄로 풀어 쓰는 일이라 작은 모델로 충분하다
+# (입력/출력 100만 토큰당 $0.10/$0.50, opus-5-5는 $4/$20).
+# 숫자를 지어내면 요약을 버리는 검사는 그대로다.
+SUMMARY_MODEL = "claude-haiku-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # 서버 쪽 거절 대비(fallbacks="default")를 받는 모델
 FALLBACK_MODELS = {

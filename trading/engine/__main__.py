@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         stop_loss_only=args.stop_loss_only,
         once_per_day=args.once_per_day,
         benchmarks=BENCHMARKS,
-        llm=llm if settings.llm_summary else None,
+        llm=build_llm(settings, summary=True) if settings.llm_summary else None,
         screener=screener,
     )
     report = engine.run(market)

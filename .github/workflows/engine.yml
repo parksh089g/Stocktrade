@@ -47,6 +47,8 @@ jobs:
       # LLM 보조 기능(실행 요약, 매수 후보 악재 판정 섀도 모드). 변수가 없으면 쓰지 않는다. 설정은 docs/SETUP.md 7장.
       LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
       LLM_MODEL: ${{ vars.LLM_MODEL }}
+      # 실행 요약 모델. 비우면 claude-haiku-5-5(짧은 요약이라 싼 모델)
+      LLM_SUMMARY_MODEL: ${{ vars.LLM_SUMMARY_MODEL }}
       LLM_SCREEN: ${{ vars.LLM_SCREEN }}
       LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
       DART_API_KEY: ${{ secrets.DART_API_KEY }}

@@ -15,7 +15,7 @@ from trading.core.clock import now_utc, trading_date
 from trading.core.log import redact
 from trading.core.models import Market
 from trading.llm.base import LLMClient
-from trading.llm.claude import ClaudeLLM
+from trading.llm.claude import SUMMARY_MODEL, ClaudeLLM
 from trading.llm.dart import DartSource
 from trading.llm.edgar import EdgarSource
 from trading.llm.screen import BuyScreener, DisclosureSource
@@ -119,9 +119,10 @@ def build_notifier(settings: Settings, store: Store) -> Notifier:
     return MultiNotifier([console, push])
 
 
-def build_llm(settings: Settings) -> LLMClient | None:
+def build_llm(settings: Settings, *, summary: bool = False) -> LLMClient | None:
     """LLM 보조 기능용 클라이언트. 쓰지 않거나 설정이 모자라면 None.
 
+    summary=True면 실행 요약용: llm_summary_model, 없으면 싼 요약 기본 모델을 쓴다.
     LLM은 덤이라 설정이 틀려도 매매 실행을 멈추지 않는다. 로그에 이유만 남긴다.
     """
     provider = settings.llm_provider.strip().lower()
@@ -133,7 +134,8 @@ def build_llm(settings: Settings) -> LLMClient | None:
     if not settings.llm_api_key:
         logger.warning("LLM_API_KEY가 없어 LLM 기능을 끕니다")
         return None
-    return ClaudeLLM(settings.llm_api_key.get_secret_value(), settings.llm_model)
+    model = (settings.llm_summary_model or SUMMARY_MODEL) if summary else settings.llm_model
+    return ClaudeLLM(settings.llm_api_key.get_secret_value(), model)
 
 
 def build_screener(settings: Settings, llm: LLMClient | None) -> BuyScreener | None:
@@ -157,6 +159,7 @@ def build_screener(settings: Settings, llm: LLMClient | None) -> BuyScreener | N
 
 # 웹앱 설정 화면에서 넣을 수 있는 값(engine_settings 칸 → Settings 이름). 비밀값은 Vault에 있다.
 STORE_SETTINGS = ("llm_provider", "llm_model", "llm_summary", "llm_screen", "sec_user_agent")
+# llm_summary_model은 웹앱 설정 화면에 없다(GitHub 변수 LLM_SUMMARY_MODEL로만 바꾼다)
 STORE_SECRETS = ("llm_api_key", "dart_api_key")
 
 
