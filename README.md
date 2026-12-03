@@ -51,7 +51,7 @@ uv run python -m trading.engine --market KR --ignore-hours --dry-run --stop-loss
 ```
 
 흐름: 스위치 확인 → 지난 주문 체결 반영 → (일시정지/휴장/장 마감이면 끝) → 계좌 조회 → 시세와 신호
-→ 리스크(배분/한도/중복) → 지정가 주문 → 기록 → 알림. 종목은 `config/universe.toml`, 리스크 값은
+→ 리스크(배분/한도/중복) → 지정가 주문 → 기록 → 알림. 종목은 `config/universe.toml`(웹앱 설정에서 고치면 그 목록), 리스크 값은
 `trading/risk/config.py`, 하루 매수 상한은 `.env`의 `MAX_DAILY_BUY_KRW`/`MAX_DAILY_BUY_USD`.
 
 ## 기록과 알림

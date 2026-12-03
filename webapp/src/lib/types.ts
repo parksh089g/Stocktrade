@@ -238,3 +238,15 @@ export interface SecretStatus {
   hint: string;
   updated_at: string;
 }
+
+export type Exchange = "NASDAQ" | "NYSE" | "AMEX";
+export const EXCHANGES: readonly Exchange[] = ["NASDAQ", "NYSE", "AMEX"];
+
+/** 웹앱에서 고친 매매 종목(universe 표). 시장에 한 줄이라도 있으면 그 시장은 이 목록을 쓴다. */
+export interface UniverseRow {
+  market: Market;
+  symbol: string;
+  name: string;
+  exchange: Exchange | null;
+  created_at?: string;
+}

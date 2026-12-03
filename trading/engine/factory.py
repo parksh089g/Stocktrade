@@ -24,7 +24,7 @@ from trading.notify.webpush import WebPushNotifier
 from trading.storage.base import Store
 from trading.storage.memory import MemoryStore
 from trading.storage.supabase import SupabaseStore
-from trading.universe import BENCHMARKS, Universe
+from trading.universe import BENCHMARKS, Universe, merge_store_universe
 
 logger = logging.getLogger(__name__)
 
@@ -196,3 +196,25 @@ def with_store_config(settings: Settings, store: Store | None = None) -> Setting
         return settings
     logger.info("웹앱에서 넣은 설정을 씁니다: %s", ", ".join(sorted(update)))
     return settings.model_copy(update=update)
+
+
+def with_store_universe(universe: Universe, store: Store, settings: Settings) -> Universe:
+    """웹앱에서 고친 종목 목록이 있으면 그 시장은 그것을 쓴다.
+
+    시험 실행(메모리 저장소)도 실제 목록을 보도록 Supabase 설정이 있으면 거기서 읽는다.
+    읽지 못하면 로그만 남기고 toml 목록을 쓴다(매매는 멈추지 않는다).
+    """
+    source: Store | None = store if not isinstance(store, MemoryStore) else None
+    url, key = settings.supabase_url, settings.supabase_service_key
+    if source is None and settings.broker != "fake" and url and key:
+        source = SupabaseStore(
+            url,
+            key.get_secret_value(),
+            settings.trading_mode,
+        )
+    try:
+        rows = (source or store).get_universe_rows()
+    except Exception as e:
+        logger.warning("웹앱 종목 목록을 읽지 못해 toml 목록을 씁니다: %s", type(e).__name__)
+        return universe
+    return merge_store_universe(universe, rows)

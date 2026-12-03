@@ -634,6 +634,7 @@ table.data th {
 }
 
 .field input,
+.field select,
 .field textarea {
   width: 100%;
   min-height: 44px;
@@ -701,4 +702,29 @@ code {
   padding-bottom: 12px;
   margin-bottom: 4px;
   border-bottom: 1px solid var(--line);
+}
+
+.universe {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.universe li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+
+.universe-add {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 8px;
+}
+
+.universe-add .field {
+  margin: 8px 0;
 }

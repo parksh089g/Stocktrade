@@ -31,6 +31,7 @@ class FakePostgrest:
             "push_subscriptions": [],
             "engine_cache": [],
             "engine_settings": [],
+            "universe": [],
         }
         # Vault 비밀값(rpc/get_engine_secrets가 돌려준다): 이름 → 값
         self.vault: dict[str, str] = {}
@@ -63,6 +64,7 @@ class FakePostgrest:
         params = dict(request.url.params.multi_items())
         select = params.pop("select", None)
         limit = params.pop("limit", None)
+        params.pop("order", None)  # 순서는 넣은 순서 그대로
         on_conflict = params.pop("on_conflict", None)
         prefer = request.headers.get("prefer", "")
         missing = self.missing_columns.get(table, set())

@@ -1,4 +1,4 @@
-// 설정: 일시정지 스위치, AI 기능(LLM 키와 설정), 이 기기 알림, 보는 기록(모의투자/실전), 계정.
+// 설정: 일시정지 스위치, 매매 종목, AI 기능(LLM 키와 설정), 이 기기 알림, 보는 기록(모의투자/실전), 계정.
 import { useEffect, useState } from "preact/hooks";
 import { PauseCard } from "../components/PauseCard";
 import { Banner, Card } from "../components/ui";
@@ -12,9 +12,20 @@ import {
   secretProblem,
   settingsProblems,
 } from "../lib/engine";
-import { formatKst } from "../lib/format";
+import { formatKst, marketLabel } from "../lib/format";
 import { disablePush, enablePush, pushState, type PushState } from "../lib/push";
-import type { EngineSettings, EngineSettingsInput, Mode, SecretName, SecretStatus } from "../lib/types";
+import {
+  EXCHANGES,
+  MARKETS,
+  type EngineSettings,
+  type EngineSettingsInput,
+  type Market,
+  type Mode,
+  type SecretName,
+  type SecretStatus,
+  type UniverseRow,
+} from "../lib/types";
+import { effectiveUniverse, parseUniverseInput } from "../lib/universe";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -344,6 +355,175 @@ function PushCard() {
   );
 }
 
+function UniverseCard() {
+  const { source } = useApp();
+  const [market, setMarket] = useState<Market>("KR");
+  const [stored, setStored] = useState<UniverseRow[] | null | undefined>(undefined);
+  const [symbol, setSymbol] = useState("");
+  const [name, setName] = useState("");
+  const [exchange, setExchange] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const refresh = () => source.listUniverse().then(setStored, (err) => setError(errorText(err)));
+  useEffect(() => {
+    refresh();
+  }, [source]);
+
+  const run = async (job: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await job();
+      await refresh();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+      setConfirm("");
+    }
+  };
+
+  if (stored === undefined) {
+    return (
+      <Card>
+        <h2>매매 종목</h2>
+        <p class="small">불러오는 중…</p>
+      </Card>
+    );
+  }
+  if (stored === null) {
+    return (
+      <Card>
+        <h2>매매 종목</h2>
+        <p class="small">
+          종목 표가 아직 없습니다. Supabase에 supabase/schema.sql을 다시 실행하면 여기서 종목을 고칠 수 있습니다. 그전까지는
+          config/universe.toml 목록을 씁니다.
+        </p>
+      </Card>
+    );
+  }
+
+  const { rows, custom } = effectiveUniverse(market, stored);
+  const add = () =>
+    run(async () => {
+      const row = parseUniverseInput({ market, symbol, name, exchange });
+      // 기본 목록을 쓰던 시장에 첫 종목을 넣으면 기본 목록도 함께 옮겨 둔다(넣은 종목만 남지 않게)
+      if (!custom) {
+        for (const r of rows) {
+          if (r.symbol !== row.symbol) await source.addUniverse(r);
+        }
+      }
+      await source.addUniverse(row);
+      setSymbol("");
+      setName("");
+    });
+  const remove = (r: UniverseRow) =>
+    run(async () => {
+      if (rows.length === 1) throw new Error("마지막 종목은 뺄 수 없습니다");
+      if (custom) {
+        await source.deleteUniverse(r.market, r.symbol);
+        return;
+      }
+      // 기본 목록에서 빼면 나머지를 웹앱 목록으로 옮긴다
+      for (const other of rows) {
+        if (other.symbol !== r.symbol) await source.addUniverse(other);
+      }
+    });
+  const reset = () =>
+    run(async () => {
+      for (const r of rows) await source.deleteUniverse(r.market, r.symbol);
+    });
+
+  return (
+    <Card>
+      <h2>매매 종목</h2>
+      <div class="choice">
+        {MARKETS.map((m) => (
+          <button key={m} class="btn" aria-pressed={market === m} onClick={() => setMarket(m)}>
+            {marketLabel(m)}
+          </button>
+        ))}
+      </div>
+      <p class="basis">
+        {custom ? "웹앱에서 고친 목록을 씁니다." : "기본 목록(config/universe.toml)을 씁니다. 고치면 웹앱 목록으로 바뀝니다."}{" "}
+        다음 실행부터 반영됩니다. 목록에서 빼도 들고 있는 종목은 전략이 팔 때까지 관리합니다(새로 사지만 않습니다).
+      </p>
+      <ul class="universe">
+        {rows.map((r) => {
+          const key = `${r.market}:${r.symbol}`;
+          return (
+            <li key={key}>
+              <span>
+                <strong>{r.name || r.symbol}</strong>{" "}
+                <span class="small">
+                  {r.symbol}
+                  {r.exchange ? ` · ${r.exchange}` : ""}
+                </span>
+              </span>
+              {confirm === key ? (
+                <button class="btn danger" onClick={() => remove(r)} disabled={busy}>
+                  빼기
+                </button>
+              ) : (
+                <button class="btn link" onClick={() => setConfirm(key)} disabled={busy} aria-label={`${r.symbol} 빼기`}>
+                  빼기…
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div class="universe-add">
+        <label class="field">
+          <span>{market === "KR" ? "종목코드(6자리)" : "티커"}</span>
+          <input
+            value={symbol}
+            inputMode={market === "KR" ? "numeric" : "text"}
+            autocapitalize="characters"
+            spellcheck={false}
+            placeholder={market === "KR" ? "005930" : "AAPL"}
+            onInput={(e) => setSymbol(e.currentTarget.value)}
+          />
+        </label>
+        <label class="field">
+          <span>이름(선택)</span>
+          <input value={name} onInput={(e) => setName(e.currentTarget.value)} />
+        </label>
+        {market === "US" && (
+          <label class="field">
+            <span>거래소</span>
+            <select value={exchange} onChange={(e) => setExchange(e.currentTarget.value)}>
+              <option value="">고르기</option>
+              {EXCHANGES.map((x) => (
+                <option key={x} value={x}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {error && (
+        <p class="error-text" role="alert">
+          {error}
+        </p>
+      )}
+      <div class="choice">
+        <button class="btn primary" onClick={add} disabled={busy || !symbol.trim()}>
+          {busy ? "저장 중…" : "종목 넣기"}
+        </button>
+        {custom && (
+          <button class="btn" onClick={reset} disabled={busy}>
+            기본 목록으로 되돌리기
+          </button>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function ModeCard() {
   const { mode, setMode } = useApp();
   const stored = readStoredMode();
@@ -382,6 +562,7 @@ export function Settings() {
         </Banner>
       )}
       <PauseCard />
+      <UniverseCard />
       <AiCard />
       <PushCard />
       <ModeCard />

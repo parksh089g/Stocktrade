@@ -24,6 +24,7 @@ from trading.engine.factory import (
     build_screener,
     build_store,
     with_store_config,
+    with_store_universe,
 )
 from trading.engine.report import RunStatus
 from trading.engine.runner import Engine
@@ -76,8 +77,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         universe = load_universe(settings.universe_path)
+        # 증권사 설정 오류를 먼저 알린다. 웹앱 종목 목록이 다르면 그 목록으로 다시 만든다.
         broker = build_broker(settings, universe, market, seed=args.seed)
         store = build_store(settings, dry_run=args.dry_run)
+        merged = with_store_universe(universe, store, settings)
+        if merged != universe:
+            universe = merged
+            broker = build_broker(settings, universe, market, seed=args.seed)
         notifier = build_notifier(settings, store)
         llm = build_llm(settings)
         screener = build_screener(settings, llm)

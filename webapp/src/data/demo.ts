@@ -25,6 +25,7 @@ import type {
   SkippedSignal,
   Snapshot,
   SwitchState,
+  UniverseRow,
 } from "../lib/types";
 import type { DataSource } from "./source";
 
@@ -394,6 +395,12 @@ export function createDemoSource(now: Date = new Date()): DataSource {
   const secrets = new Map<SecretName, SecretStatus>([
     ["llm_api_key", { name: "llm_api_key", hint: "x7Qa", updated_at: at(now, 9, "07:49") }],
   ]);
+  // 데모: 국내는 웹앱 목록이 비어 기본 목록을 쓰고, 미국은 웹앱에서 고친 목록을 쓴다
+  let universe: UniverseRow[] = [
+    { market: "US", symbol: "AAPL", name: "Apple", exchange: "NASDAQ", created_at: at(now, 9, "07:40") },
+    { market: "US", symbol: "MSFT", name: "Microsoft", exchange: "NASDAQ", created_at: at(now, 9, "07:41") },
+    { market: "US", symbol: "JPM", name: "JPMorgan", exchange: "NYSE", created_at: at(now, 9, "07:42") },
+  ];
   const wait = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 120));
   const byMode = <T extends { mode: Mode }>(rows: T[], mode: Mode) => rows.filter((r) => r.mode === mode);
   const withoutReport = (r: RunRow): RunRow => ({ ...r, report: undefined });
@@ -421,6 +428,19 @@ export function createDemoSource(now: Date = new Date()): DataSource {
       // 데모는 끝 4자리만 기억한다
       if (value) secrets.set(name, { name, hint: value.slice(-4), updated_at: new Date().toISOString() });
       else secrets.delete(name);
+      return wait(undefined);
+    },
+
+    listUniverse: () => wait([...universe]),
+    addUniverse: (row) => {
+      if (universe.some((r) => r.market === row.market && r.symbol === row.symbol)) {
+        return Promise.reject(new Error("이미 목록에 있는 종목입니다"));
+      }
+      universe = [...universe, { ...row, created_at: new Date().toISOString() }];
+      return wait(undefined);
+    },
+    deleteUniverse: (market, symbol) => {
+      universe = universe.filter((r) => !(r.market === market && r.symbol === symbol));
       return wait(undefined);
     },
 

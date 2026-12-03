@@ -1,5 +1,5 @@
 // 화면이 쓰는 데이터 창구. 운영은 Supabase(supabase.ts), 화면 확인용은 데모 데이터(demo.ts).
-// 웹앱은 기록을 읽기만 하고, 바꾸는 것은 일시정지 스위치, 엔진 설정(LLM 기능과 그 키), 이 기기의 푸시 구독뿐이다
+// 웹앱은 기록을 읽기만 하고, 바꾸는 것은 일시정지 스위치, 엔진 설정(LLM 기능과 그 키), 매매 종목, 이 기기의 푸시 구독뿐이다
 // (RLS와 함수 권한도 그렇게 막는다). 키는 넣기만 하고 다시 읽지 못한다.
 import type {
   EngineSettings,
@@ -16,6 +16,7 @@ import type {
   SecretStatus,
   Snapshot,
   SwitchState,
+  UniverseRow,
 } from "../lib/types";
 
 export interface User {
@@ -69,6 +70,11 @@ export interface DataSource {
   secretStatus(): Promise<SecretStatus[]>;
   /** 비밀값 넣기. 빈 문자열이면 지운다 */
   setSecret(name: SecretName, value: string): Promise<void>;
+
+  /** 웹앱에서 고친 매매 종목. null이면 표가 없다(schema.sql을 다시 실행하기 전) */
+  listUniverse(): Promise<UniverseRow[] | null>;
+  addUniverse(row: UniverseRow): Promise<void>;
+  deleteUniverse(market: Market, symbol: string): Promise<void>;
 
   savePushSubscription(keys: PushKeys): Promise<void>;
   deletePushSubscription(endpoint: string): Promise<void>;

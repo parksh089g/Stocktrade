@@ -93,3 +93,7 @@ class Store(ABC):
     def get_engine_config(self) -> EngineConfig:
         """웹앱에서 넣은 엔진 설정과 비밀값. 기본은 비어 있다(Supabase만 구현)."""
         return EngineConfig()
+
+    def get_universe_rows(self) -> list[dict[str, Any]]:
+        """웹앱에서 고친 매매 종목(universe 표)의 줄들. 기본은 비어 있다(toml을 쓴다)."""
+        return []

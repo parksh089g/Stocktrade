@@ -16,6 +16,7 @@ import type {
   SecretStatus,
   Snapshot,
   SwitchState,
+  UniverseRow,
 } from "../lib/types";
 import { MARKETS } from "../lib/types";
 import type { DataSource, User } from "./source";
@@ -269,6 +270,29 @@ export function createSupabaseSource(url: string, key: string): DataSource {
           .order("created_at", { ascending: true })
           .limit(MAX_ROWS),
       );
+    },
+
+    async listUniverse() {
+      const result = await db
+        .from("universe")
+        .select("market,symbol,name,exchange,created_at")
+        .order("market")
+        .order("created_at");
+      if (result.error && /universe/.test(result.error.message)) return null;
+      return rows<UniverseRow>(result);
+    },
+    async addUniverse(row) {
+      const { error } = await db.from("universe").insert({
+        market: row.market,
+        symbol: row.symbol,
+        name: row.name,
+        exchange: row.exchange,
+      });
+      if (error?.code === "23505") throw new DataError("이미 목록에 있는 종목입니다");
+      if (error) throw new DataError(error.message);
+    },
+    async deleteUniverse(market, symbol) {
+      rows(await db.from("universe").delete().eq("market", market).eq("symbol", symbol));
     },
 
     async savePushSubscription(keys) {
